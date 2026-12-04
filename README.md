@@ -25,7 +25,9 @@ pip install -e .
 hotspots serve
 ```
 
-Your browser opens at `http://127.0.0.1:8780`. Then:
+Your browser opens at `http://127.0.0.1:8780`. To see it working straight away, click
+**try the example** (the July 2023 wildfire on Rhodes; it is built in, nothing is
+downloaded). For your own place:
 
 1. Zoom to a place and press **Draw area**. Click to add corners; double-click to finish.
 2. Pick the dates.
@@ -91,7 +93,7 @@ df = store.detections(Area.from_bbox(36, 47, 38, 49), "2024-01-01", "2024-12-31"
 - Activity compared with what is typical for the time of year.
 - Cloud on the days you look at, so empty days can be told from hidden ones.
 - A sub-area compared with its surroundings: always hot, seasonal, or a one-off event.
-- Export (CSV, GeoJSON), place search, an example area that opens offline.
+- Export (CSV, GeoJSON), place search.
 - Later: other satellites (ECOSTRESS, Sentinel-2 by date, Sentinel-1 radar).
 
 ## Tests

@@ -23,6 +23,9 @@ Giglio et al. 2016 (doi:10.1016/j.rse.2016.02.054, MODIS Collection 6).
 The newest days and the last-24-hours view are read from FIRMS directly (its public
 "active fire" files, or its area API when you add your own key).
 
+The built-in example (`hotspots/data/example.parquet`, about 3,000 detections of the
+July 2023 Rhodes wildfire) is NASA FIRMS data and carries the same acknowledgement.
+
 **Portolan FIRMS mirror** on Source Cooperative
 (https://github.com/portolan-mirrors/firms-catalog): the route by which history is
 downloaded. It republishes NASA's archive as GeoParquet, data released as CC0. It is a

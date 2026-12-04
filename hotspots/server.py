@@ -65,8 +65,17 @@ def pack(head: dict, arrays: dict) -> bytes:
     return struct.pack("<I", len(h)) + h + b"".join(blobs)
 
 
+def example() -> dict | None:
+    """The bundled example area: {name, note, start, end, points}."""
+    try:
+        return json.loads(store.EXAMPLE.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def meta() -> dict:
-    return {"version": __version__, "data_dir": str(config.data_dir()),
+    return {"example": example(),
+            "version": __version__, "data_dir": str(config.data_dir()),
             "today": dt.datetime.now(dt.timezone.utc).date().isoformat(),
             "first_day": "2000-11-01", "satellites": SAT_INFO, "sources": sources.catalog(),
             "max_points": MAX_POINTS}
@@ -123,6 +132,8 @@ def points(body: dict) -> bytes:
     days = (end - start).days + 1
     if days > 60000:
         raise BadRequest("The date range is too long.")
+    if body.get("example") is True:          # the bundled example: nothing is downloaded or held
+        return _pack_points(store.example(area, start, end, satellites=sats), start, days, sats, {"no_data": []})
     df = store.detections(area, start, end, satellites=sats, min_conf="l")
     head = {"no_data": [], "data_to": None}
     cov = store.coverage(area)

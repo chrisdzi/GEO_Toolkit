@@ -65,7 +65,8 @@ def test_newest_days_are_planned_only_for_recent_ranges():
 
 def test_without_a_key_the_world_file_fills_the_tail_and_the_hole_is_recorded(nasa):
     now = dt.datetime(2026, 6, 3, 12, tzinfo=UTC)
-    held = rows(1, acq_time=pd.Timestamp("2026-06-01 00:10"), processing="NRT", night=True)   # also in NASA's file
+    # also in NASA's file, stamped a minute apart (NASA's deliveries of one pass can differ so)
+    held = rows(1, acq_time=pd.Timestamp("2026-06-01 00:11"), processing="NRT", night=True)
     store.write_tile(held, store.tile_path("mirror", 2026, "N45E035"), covered_to="2026-05-29T10:00:00")
     dest = store.tile_path("recent", 2026, "N45E035")
     n = recent.fetch("N45E035", dest, pd.Timestamp("2026-05-29 10:00"), now=now)
@@ -181,3 +182,13 @@ def test_areas_are_saved_replaced_and_deleted(http, data_dir):  # noqa: F811
     left = json.loads(http("POST", "/api/areas/delete", {"name": "Amazon"})[1])["areas"]
     assert [a["name"] for a in left] == ["donbas TEST"]
     assert json.loads((data_dir / "areas.json").read_text(encoding="utf-8"))["areas"][0]["name"] == "donbas TEST"
+
+
+def test_the_bundled_example_needs_no_download(http, data_dir):  # noqa: F811
+    ex = json.loads(http("GET", "/api/meta")[1])["example"]
+    geo = {"type": "Polygon", "coordinates": [[[lon, lat] for lat, lon in ex["points"] + ex["points"][:1]]]}
+    status, buf = http("POST", "/api/points", {"geometry": geo, "start": ex["start"], "end": ex["end"],
+                                                "satellites": server.SAT_ORDER, "example": True})
+    head = json.loads(buf[4:4 + struct.unpack_from("<I", buf)[0]])
+    assert status == 200 and head["mode"] == "points" and head["total"] > 1000
+    assert not (data_dir / "tiles").exists()                # nothing was fetched or written

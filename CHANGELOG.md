@@ -2,6 +2,25 @@
 
 Newest first. What changed and why, in plain words.
 
+## 2026-12-04 — example area, automatic tests, checks before release
+
+- Built-in example: "try the example" opens the July 2023 Rhodes wildfire from a small
+  file inside the package (`hotspots/data/example.parquet`, 84 kB, 3,168 detections), so
+  a new user sees real data with no download and no internet. `tools/make_example.py`
+  rebuilds it.
+- `.github/workflows/test.yml`: the tests run on Windows, macOS and Linux (Python 3.11
+  and 3.13) from a normal install, and check the page and example are in the package.
+- Duplicate check between the mirror and the newest days now treats the same satellite
+  and pixel within two minutes as one detection. Reason: NASA's archive files and its
+  API stamp some NOAA-21 passes one minute apart (found when comparing counts).
+- Checked by hand, not by the tests:
+  - Fresh environment (Python 3.14, newest duckdb 2.0 / pandas 3.1), no key: install
+    43 s, then 41 s from starting the server to first real detections; 25 tests pass.
+  - Counts against NASA's own API (final data, 5 UTC days, 2024) for an inland box
+    (Zambia, 35,719 rows), a coastal one (Portugal, 30,736) and a high-latitude one
+    (Yakutia, 289): identical for NOAA-20, S-NPP, Terra and Aqua; NOAA-21 within 0.1%
+    (the one-minute stamps move a few rows across midnight).
+
 ## 2026-12-04 — newest days, last 24 hours, saved areas, daily photo
 
 - Newest days (`hotspots/sources/recent.py`): the public mirror was 8 days behind NASA,

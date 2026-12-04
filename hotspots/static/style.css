@@ -55,6 +55,7 @@ button[aria-pressed="true"] { border-color: var(--warn); color: var(--warn); }
 input.bad { border-color: var(--bad) !important; }
 #area-info { margin: 8px 0 0; }
 .gap-top { margin-top: 8px; }
+#example-row { margin: 6px 0 0; color: var(--muted); }
 #side input[type="text"], #saved { flex: 1; }
 .note { margin: 0 0 6px 21px; }
 .note:empty { display: none; }

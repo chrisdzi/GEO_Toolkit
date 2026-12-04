@@ -1,0 +1,24 @@
+{
+ "name": "Rhodes wildfire, July 2023",
+ "note": "A wildfire burned across the Greek island of Rhodes from 18 July 2023 and forced the evacuation of about 19,000 people. Step through the days to watch it spread.",
+ "start": "2023-07-15",
+ "end": "2023-07-31",
+ "points": [
+  [
+   35.85,
+   27.65
+  ],
+  [
+   35.85,
+   28.3
+  ],
+  [
+   36.5,
+   28.3
+  ],
+  [
+   36.5,
+   27.65
+  ]
+ ]
+}

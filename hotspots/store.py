@@ -31,6 +31,7 @@ to that day are dropped. A detection held by both the mirror and the newest-days
 returned once.
 
     coverage(area) -> how far the held data reaches, and any hole before the newest days
+    example(...)   -> the same query on the small example bundled with the package
 """
 from __future__ import annotations
 
@@ -239,7 +240,20 @@ def detections(area: Area, start, end, satellites=VIIRS, min_conf: str = "l") ->
     if not parts:
         return pd.DataFrame(columns=COLUMNS)
     df = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0]
+    return _finish(df, area, start, end, min_conf)
 
+
+EXAMPLE = Path(__file__).parent / "data" / "example.parquet"
+
+
+def example(area: Area, start, end, satellites=SATELLITES, min_conf: str = "l") -> pd.DataFrame:
+    """detections() on the bundled example file instead of the data folder (no download)."""
+    start, end = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
+    df = pd.read_parquet(EXAMPLE)
+    return _finish(df[df["satellite"].isin(set(satellites))], area, start, end, min_conf)
+
+
+def _finish(df: pd.DataFrame, area: Area, start: pd.Timestamp, end: pd.Timestamp, min_conf: str) -> pd.DataFrame:
     df = df[df["conf"].isin(_CONF[min_conf])]
     df = df[area.contains(df["lon"].to_numpy(), df["lat"].to_numpy())]
     df = drop_superseded(df)
@@ -257,20 +271,28 @@ def with_local_day(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _key(df: pd.DataFrame) -> pd.MultiIndex:
-    return pd.MultiIndex.from_arrays([df["satellite"], df["acq_time"].astype("datetime64[us]"),
-                                      df["lat"].round(4), df["lon"].round(4)])
+SAME_PASS = pd.Timedelta(minutes=2)
 
 
 def _not_held(fresh: pd.DataFrame, parts: list[pd.DataFrame]) -> pd.DataFrame:
-    """The newest-days rows that the other parts do not already hold."""
-    fresh = fresh[~_key(fresh).duplicated()]
-    t = fresh["acq_time"].min()
-    old = [p[p["acq_time"] >= t] for p in parts]
+    """The newest-days rows that the other parts do not already hold. The same detection
+    is the same satellite and pixel centre within two minutes: NASA's deliveries of one
+    pass can differ by a minute in the time stamp (seen for NOAA-21)."""
+    where = ["satellite", "_lat", "_lon"]
+
+    def keyed(df):
+        return df.assign(_lat=(df["lat"] * 1e4).round().astype("int64"), _lon=(df["lon"] * 1e4).round().astype("int64"))
+    fresh = keyed(fresh)
+    fresh = fresh[~fresh.duplicated(where + ["acq_time"])].reset_index(drop=True)
+    t = fresh["acq_time"].min() - SAME_PASS
+    old = [keyed(p[p["acq_time"] >= t])[where + ["acq_time"]] for p in parts]
     old = [p for p in old if len(p)]
-    if not old:
-        return fresh
-    return fresh[~_key(fresh).isin(_key(pd.concat(old, ignore_index=True)))]
+    if old:
+        m = fresh[where + ["acq_time"]].reset_index().merge(
+            pd.concat(old, ignore_index=True).rename(columns={"acq_time": "_held"}), on=where)
+        held = m.loc[(m["acq_time"] - m["_held"]).abs() <= SAME_PASS, "index"].unique()
+        fresh = fresh.drop(index=held)
+    return fresh.drop(columns=["_lat", "_lon"])
 
 
 def drop_superseded(df: pd.DataFrame) -> pd.DataFrame:

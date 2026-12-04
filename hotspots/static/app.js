@@ -52,6 +52,7 @@ const S = {
   meta: null, start: 0, end: 0, sats: new Set(["N20", "N21", "SNPP"]),
   area: null,            // [[lat, lng], ...] of the drawn polygon
   areaName: null,        // set when the area on the map is a saved one
+  example: false,        // the built-in example is showing: read from the package, no download
   saved: [],             // [{name, points}] from the server
   data: null, frame: 0, trail: 1, speed: 8, playing: false,
   live: null, liveOn: false,   // the world's last 24 hours
@@ -62,7 +63,7 @@ const sat = (id) => S.meta.satellites.find((s) => s.id === id);
 
 function save() {
   try {
-    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, liveOn: S.liveOn, photo: S.photo }));
+    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, liveOn: S.liveOn, photo: S.photo }));
   } catch (e) { /* no storage */ }
 }
 function restore() {
@@ -71,6 +72,7 @@ function restore() {
     if (!o) return;
     if (Array.isArray(o.area) && o.area.length >= 3) { S.area = o.area; S.areaName = typeof o.areaName === "string" ? o.areaName : null; }
     S.liveOn = o.liveOn === true; S.photo = o.photo === true;
+    S.example = o.example === true && !!S.area && !!S.meta.example;
     if (Array.isArray(o.sats)) S.sats = new Set(o.sats.filter((s) => sat(s)));
     if (o.start && o.end && o.start <= o.end) { S.start = o.start; S.end = Math.min(o.end, toNum(S.meta.today)); }
     if ([0, 1, 3, 7, 30].includes(o.trail)) S.trail = o.trail;
@@ -110,6 +112,7 @@ function showArea() {
   $("#go").disabled = !has;
   if (!draw.active) $("#draw").textContent = has ? "Redraw" : "Draw area";
   showSaved();
+  $("#example-row").hidden = has || !S.meta.example;
   if (!has) {
     $("#area-info").textContent = "No area yet. Zoom to the place you care about, then draw around it.";
     return;
@@ -145,9 +148,24 @@ async function deleteSaved() {
     save();
   } catch (e) { setStatus(e.message, "error"); }
 }
+function showExample() {
+  const ex = S.meta.example;
+  setDrawing(false);
+  setArea(ex.points);
+  S.example = true;
+  S.start = toNum(ex.start); S.end = toNum(ex.end); S.trail = 1;
+  for (const s of S.meta.satellites) S.sats.add(s.id);
+  for (const cb of document.querySelectorAll("#sensors input")) cb.checked = true;
+  syncInputs();
+  save();
+  map.fitBounds(areaLayer.getBounds(), { padding: [30, 30] });
+  $("#area-info").textContent = ex.note;
+  loadPoints();
+}
 function setArea(pts, name = null) {
   S.area = pts;
   S.areaName = name;
+  S.example = false;
   S.data = null;
   $("#plan").hidden = true;
   showArea();
@@ -209,13 +227,14 @@ function wireDrawing() {
 }
 
 // ---------- getting data ----------
-const request = () => ({ geometry: geometry(), start: toIso(S.start), end: toIso(S.end), satellites: [...S.sats] });
+const request = () => ({ geometry: geometry(), start: toIso(S.start), end: toIso(S.end), satellites: [...S.sats], example: S.example });
 const AUTO_SECONDS = 60;       // shorter downloads start without asking
 let pollTimer = null;
 
 async function go() {
   if (!S.area) return;
   $("#plan").hidden = true;
+  if (S.example) return loadPoints();
   setStatus("Checking what is already on this computer", "busy");
   try {
     const p = await (await api("/api/plan", request())).json();
@@ -660,6 +679,7 @@ function wire() {
       for (const i of [$("#start"), $("#end")]) i.classList.toggle("bad", !ok);
       if (!ok) return;
       S.start = toNum(a); S.end = toNum(b);
+      S.example = false;                              // other dates: the normal route, with a download
       save();
     }, 500);
   };
@@ -669,11 +689,14 @@ function wire() {
     const days = +e.target.dataset.days;
     S.end = toNum(S.meta.today);
     S.start = days ? S.end - days + 1 : toNum("2012-01-20");
+    S.example = false;
     for (const i of [$("#start"), $("#end")]) i.classList.remove("bad");
     syncInputs();
     save();
   });
   $("#go").addEventListener("click", go);
+  if (S.meta.example) $("#example").textContent = "try the example: " + S.meta.example.name;
+  $("#example").addEventListener("click", (e) => { e.preventDefault(); showExample(); });
   $("#live").checked = S.liveOn;
   $("#live").addEventListener("change", (e) => setLive(e.target.checked));
   $("#photo").checked = S.photo;
@@ -793,6 +816,7 @@ async function start() {
   wire();
   showArea();
   if (S.area) setStatus("Pick dates, then press Show detections");
+  if (S.example) { $("#area-info").textContent = S.meta.example.note; loadPoints(); }
   requestAnimationFrame(() => { map.invalidateSize(); fitFirst(); drawAll(); });
   watchJob();                                          // pick up a download that is still running
   if (S.liveOn) loadLive();

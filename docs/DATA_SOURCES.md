@@ -156,10 +156,16 @@ may only be hidden, and the result says so.
 Where NASA's own screening marks many of the hexagon's detections as a static land
 source (final data only), that is reported too.
 
+**Sea and lakes are left out.** Water never burns, so counting a patch of sea as a quiet
+place would make every place on land look busy. Hexagons that are less than half dry
+land are not compared against; the result says how many were dropped. The land outline
+is Natural Earth's 1:10m land and lakes (public domain), bundled with the tool: about
+1 km detail, lakes from about 20 km², rivers not at all.
+
 It is a description with its numbers shown, not a statistical test. Known weakness:
-there is no land mask, so hexagons over sea or bare ground are always quiet and make a
-hexagon on burnable land look busier against the whole area than it is; the comparison
-with the immediate surroundings suffers less. Nothing is downloaded for any of this.
+bare rock and desert are not masked, so they still count as quiet places and make a
+hexagon on burnable land look somewhat busier than it is; the comparison with the
+immediate surroundings suffers less. Nothing is downloaded for any of this.
 
 ## Saved areas
 

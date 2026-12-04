@@ -2,6 +2,16 @@
 
 Newest first. What changed and why, in plain words.
 
+## 2026-12-04 — land mask: sea and lakes are left out of the comparison
+
+- Hexagons that are less than half dry land are no longer compared against, and the
+  result says how many were dropped. Why: sea never burns, so sea hexagons counted as
+  quiet places and made every place on land look busy (on the Rhodes example 99 of 157
+  hexagons were sea; the burnt hexagon's rank went from 92% to 79%).
+- New bundled file `hotspots/data/land.parquet` (4 MB): Natural Earth 1:10m land and
+  lakes, public domain; built by `tools/make_land.py`, read by `hotspots/sources/land.py`.
+  Nothing is downloaded at run time. Bare ground is still not masked.
+
 ## 2026-12-04 — look closer at one place: a hexagon against the rest
 
 Asked for by the user. Replaces the drawn sub-area of the entry below.

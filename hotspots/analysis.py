@@ -33,9 +33,10 @@ Shared rules:
   go together without being the same thing.
 
 Everything here is a description, not a statistical test.
-Known weakness: hexagons over water or bare rock are always quiet, which makes a hexagon
-on burnable land look busier against the whole area than it is. There is no land mask
-yet; the comparison with the immediate surroundings suffers less from it.
+Sea and lakes: with `land` (dry land as from sources.land.within) hexagons that are less
+than half land are not compared against, since water never burns and would make every
+place on land look busy. Bare rock and desert are not masked and have the same effect,
+more weakly; the comparison with the immediate surroundings suffers less from it.
 """
 from __future__ import annotations
 
@@ -54,6 +55,7 @@ CHANCE = 0.05                 # share of hexagons allowed to reach a bar at thei
 MIN_ACTIVE = 2                # active days in a period before it can stand out
 MIN_PERIODS = 6
 MIN_DETECTIONS = 5
+MIN_LAND = 0.5                # share of a hexagon that must be dry land for it to count
 MIN_NEAR = 6                  # neighbours needed for the surroundings comparison
 SEASON_MONTHS = 24            # months loaded before a season is described
 SEASON_DAYS = 10              # active days needed for a season
@@ -129,8 +131,9 @@ class Grid:
         return 1.5 * math.sqrt(3) * self.km ** 2
 
 
-def _layout(area: Area, grid: Grid):
-    """Which hexagons lie wholly inside the area. Returns (q0, r0, keep[nr, nq])."""
+def _layout(area: Area, grid: Grid, land=None):
+    """Which hexagons lie wholly inside the area and, when `land` is given, are at least
+    half dry land. Returns (q0, r0, keep[nr, nq], sea, land share of the chosen hexagon)."""
     planar = shapely.transform(area.geom, lambda c: np.column_stack(grid.project(c[:, 0], c[:, 1])))
     x0, y0, x1, y1 = planar.bounds
     r0, r1 = math.floor(y0 / (1.5 * grid.km)) - 1, math.ceil(y1 / (1.5 * grid.km)) + 1
@@ -142,7 +145,20 @@ def _layout(area: Area, grid: Grid):
                         "or draw a smaller area around it.")
     q, r = np.meshgrid(np.arange(q0, q1 + 1), np.arange(r0, r1 + 1))
     hexes = shapely.polygons(grid.corners(q.ravel(), r.ravel()))
-    return q0, r0, shapely.covers(planar, hexes).reshape(nr, nq)
+    keep = shapely.covers(planar, hexes)
+    if land is None:
+        return q0, r0, keep.reshape(nr, nq), 0, None
+    ground = shapely.transform(land, lambda c: np.column_stack(grid.project(c[:, 0], c[:, 1])))
+    shapely.prepare(ground)
+    me = -r0 * nq - q0
+    check = keep.copy()
+    check[me] = True
+    share = np.zeros(len(hexes))
+    share[check & shapely.contains_properly(ground, hexes)] = 1.0
+    edge = np.flatnonzero(check & (share == 0) & shapely.intersects(ground, hexes))
+    share[edge] = shapely.area(shapely.intersection(hexes[edge], ground)) / grid.km2
+    dry = share >= MIN_LAND
+    return q0, r0, (keep & dry).reshape(nr, nq), int((keep & ~dry).sum()), float(share[me])
 
 
 def _near_mean(values: np.ndarray, valid: np.ndarray):
@@ -298,7 +314,7 @@ def _season(mine: np.ndarray, everyone: np.ndarray, starts, usual, usual_hi, clo
 
 # ---------------------------------------------------------------- the comparison
 def compare(area: Area, hexagon, start, end, satellites=store.VIIRS, df: pd.DataFrame | None = None,
-            cloud: pd.DataFrame | None = None) -> dict:
+            cloud: pd.DataFrame | None = None, land=None) -> dict:
     lat0, lon0, km = (float(v) for v in hexagon)
     start, end = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
     if not bool(area.contains(np.array([lon0]), np.array([lat0]))[0]):
@@ -325,9 +341,9 @@ def compare(area: Area, hexagon, start, end, satellites=store.VIIRS, df: pd.Data
     days_p = np.array([(bounds[j + 1] - bounds[j]).days for j in range(n_periods)], dtype=float)
     day_no = (df["day"] - start).dt.days.to_numpy()
 
-    q0, r0, keep = _layout(area, grid)
+    q0, r0, keep, n_sea, my_land = _layout(area, grid, land)
     nr, nq = keep.shape
-    whole = bool(keep[-r0, -q0])
+    whole = bool(shapely.covers(area.geom, shapely.polygons([[b, a] for a, b in grid.outline(0, 0)])))
     q, r = grid.cell(df["lon"].to_numpy(), df["lat"].to_numpy())
     iq, ir = q - q0, r - r0
     on_grid = (iq >= 0) & (iq < nq) & (ir >= 0) & (ir < nr)
@@ -339,8 +355,15 @@ def compare(area: Area, hexagon, start, end, satellites=store.VIIRS, df: pd.Data
     others[-r0, -q0] = False                                # ... and is not one of the hexagons it is compared with
     n_others = int(others.sum())
 
-    caveats = ["Hexagons over water or bare ground are always quiet, which makes a hexagon on burnable land look "
-               "busier against the whole area than it is."]
+    if land is None:
+        caveats = ["Hexagons over water or bare ground are always quiet, which makes a hexagon on burnable land look "
+                   "busier against the whole area than it is."]
+    else:
+        caveats = [(f"{n_sea:,} hexagons that are mostly sea or lake were left out. " if n_sea else "")
+                   + "Hexagons on bare ground are always quiet, which makes a hexagon on burnable land look "
+                     "somewhat busier than it is."]
+        if my_land < MIN_LAND:
+            caveats.append(f"Only {_pct(my_land)} of this hexagon is land.")
     if not whole:
         caveats.append("Part of the hexagon lies outside the area, where nothing is loaded: its numbers are too low.")
     out = {"hex": {"lat": lat0, "lon": lon0, "km": km}, "outline": grid.outline(0, 0),
@@ -348,7 +371,8 @@ def compare(area: Area, hexagon, start, end, satellites=store.VIIRS, df: pd.Data
            "period": "week" if weekly else "month", "n_periods": n_periods,
            "detections": int(in_hex.sum()), "active_days": int(len(np.unique(day_no[in_hex]))),
            "daily": np.bincount(day_no[in_hex], minlength=days).tolist(),
-           "patches": n_others, "patch_km": round(2 * km, 1), "caveats": caveats}
+           "patches": n_others, "patch_km": round(2 * km, 1), "caveats": caveats, "sea_hexagons": n_sea,
+           "land_share": None if my_land is None else round(my_land, 3)}
     if in_hex.any() and "type" in df.columns:
         fixed = float(df["type"].to_numpy()[in_hex].astype(int).__eq__(2).mean())
         volcano = float(df["type"].to_numpy()[in_hex].astype(int).__eq__(1).mean())

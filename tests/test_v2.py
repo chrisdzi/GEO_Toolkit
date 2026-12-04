@@ -231,3 +231,30 @@ def test_compare_endpoint_reads_the_store(http):  # noqa: F811
     assert r["around"]["verdict"] == "persistent" and "static land source" in r["nasa_note"]
     assert http("POST", "/api/compare", dict(body, hex=None))[0] == 400
     assert http("POST", "/api/compare", dict(body, hex={"lat": "x", "lon": 1, "km": 2}))[0] == 400
+
+
+# ---------------------------------------------------------------- land mask
+def test_the_bundled_land_mask_knows_sea_and_lakes():
+    import shapely
+    from hotspots.sources import land
+    rhodes = land.within(Area.from_bbox(27.65, 35.85, 28.3, 36.5))
+    assert 0.25 < rhodes.area / (0.65 * 0.65) < 0.45                  # an island in its box
+    assert rhodes.contains(shapely.Point(27.95, 36.15)) and not rhodes.contains(shapely.Point(27.7, 35.9))
+    victoria = land.within(Area.from_bbox(32.5, -1.5, 33.5, -0.5))    # the middle of Lake Victoria
+    assert not victoria.contains(shapely.Point(33.0, -1.0))
+
+
+def test_sea_hexagons_are_not_compared_against():
+    import shapely
+    rng = np.random.default_rng(8)
+    shore = shapely.box(20, 10, 21.3, 12)                              # land in the west, sea in the east
+    df = detections([background(rng, "2021-01-01", "2023-12-31", 30, box=(20, 10, 21.3, 12))])
+    plain = analysis.compare(AREA, HEX, "2021-01-01", "2023-12-31", df=df)
+    masked = analysis.compare(AREA, HEX, "2021-01-01", "2023-12-31", df=df, land=shore)
+    assert plain["sea_hexagons"] == 0 and masked["sea_hexagons"] > 100
+    assert masked["patches"] + masked["sea_hexagons"] == plain["patches"]
+    assert masked["patch_median_active_days"] > 0 == plain["patch_median_active_days"] or \
+        masked["patch_median_active_days"] > plain["patch_median_active_days"]
+    assert "left out" in masked["caveats"][0] and masked["land_share"] == 1.0
+    wet = analysis.compare(AREA, (11.05, 21.7, 6.0), "2021-01-01", "2023-12-31", df=df, land=shore)
+    assert any("of this hexagon is land" in c for c in wet["caveats"])

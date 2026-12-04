@@ -39,6 +39,13 @@ ERA5 reanalysis (Hersbach et al., 2023, Copernicus Climate Change Service). The 
 service is **for non-commercial use** and has daily request limits; commercial use needs
 an Open-Meteo subscription.
 
+## Land outline
+
+**Natural Earth** 1:10m land and lakes (https://www.naturalearthdata.com), public domain,
+taken from https://github.com/nvkelso/natural-earth-vector. Bundled as
+`hotspots/data/land.parquet` (rebuilt by `tools/make_land.py`) and used to leave sea and
+lakes out of the hexagon comparison. Made with Natural Earth.
+
 ## Map
 
 | Layer | Provider | Terms |

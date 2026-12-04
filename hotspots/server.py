@@ -32,6 +32,7 @@ import pandas as pd
 from . import __version__, analysis, areas, config, jobs, sources, store
 from .regions import Area, AreaError
 from .sources import cloud as cloud_source
+from .sources import land as land_source
 from .sources import recent
 
 STATIC = Path(__file__).parent / "static"
@@ -181,7 +182,8 @@ def compare(body: dict) -> dict:
         df = store.example(area, start, end, satellites=sats, min_conf="n") if body.get("example") is True else None
         held = cloud_source.daily(area, start, end, download=False)      # only what is already on disk
         return analysis.compare(area, hexagon, start, end, satellites=sats, df=df,
-                                cloud=held if len(held) and held["cells"].iloc[0] else None)
+                                cloud=held if len(held) and held["cells"].iloc[0] else None,
+                                land=land_source.within(area))
     except AreaError as e:
         raise BadRequest(str(e)) from None
 

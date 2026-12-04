@@ -1,0 +1,42 @@
+# Credits and terms
+
+The code in this repository is MIT-licensed. The data and map tiles it shows belong to
+their providers. If you publish maps or numbers made with this tool, credit them too.
+
+## Fire detections
+
+**NASA FIRMS / LANCE** (VIIRS 375 m and MODIS 1 km active fire products).
+NASA data is open; NASA asks to be acknowledged as the source:
+
+> We acknowledge the use of data from NASA's Fire Information for Resource Management
+> System (FIRMS) (https://earthdata.nasa.gov/firms), part of NASA's Earth Science Data
+> and Information System (ESDIS).
+
+NASA's disclaimer applies: the data is provided "as is" with no warranty, and use "for
+tactical decision-making or informing about conditions at a local scale" is not advised.
+See https://www.earthdata.nasa.gov/data/projects/lance/disclaimer . This project is not
+affiliated with or endorsed by NASA.
+
+Citations: Schroeder et al. 2016 (doi:10.1016/j.rse.2015.08.032, VIIRS 375 m);
+Giglio et al. 2016 (doi:10.1016/j.rse.2016.02.054, MODIS Collection 6).
+
+**Portolan FIRMS mirror** on Source Cooperative
+(https://github.com/portolan-mirrors/firms-catalog): the route by which history is
+downloaded. It republishes NASA's archive as GeoParquet, data released as CC0. It is a
+volunteer project; please do not hammer it.
+
+## Map
+
+| Layer | Provider | Terms |
+|---|---|---|
+| Satellite image (default) | Sentinel-2 cloudless, https://cloudless.eox.at, by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024) | CC BY-NC-SA 4.0: **non-commercial use only**; commercial use needs a licence from EOX |
+| Labels on the satellite image | EOX overlay, © OpenStreetMap contributors | As above; OpenStreetMap data is ODbL |
+| Street map | © OpenStreetMap contributors, https://www.openstreetmap.org/copyright | ODbL; tile server for light interactive use only |
+
+If you use the tool commercially, switch to the street map or point the tool at a base
+map you are licensed for.
+
+## Software bundled in this repository
+
+- **Leaflet 1.9.4** (`hotspots/static/vendor/leaflet/`), BSD 2-Clause,
+  © 2010-2023 Volodymyr Agafonkin, © 2010-2011 CloudMade. https://leafletjs.com

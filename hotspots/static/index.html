@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotspot Explorer</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Hotspot Explorer</h1>
+  <nav role="tablist">
+    <button role="tab" data-tab="map" aria-selected="true">Map</button>
+    <button role="tab" data-tab="sources" aria-selected="false">Data sources</button>
+    <button role="tab" data-tab="about" aria-selected="false">What this shows</button>
+  </nav>
+  <span id="data-dir" class="muted"></span>
+</header>
+
+<main id="tab-map" class="tab">
+  <div id="stage">
+    <div id="map"></div>
+    <div id="status" class="pill">Draw an area to begin</div>
+    <div id="legend" class="pill" hidden></div>
+    <div id="strip">
+      <div id="transport">
+        <button id="step-back" aria-label="Previous day" data-tip="Previous day (left arrow)">&#9664;</button>
+        <button id="play" class="primary" data-tip="Play the days in order (space bar)">Play</button>
+        <button id="step-fwd" aria-label="Next day" data-tip="Next day (right arrow)">&#9654;</button>
+        <label>Day <input type="date" id="day"></label>
+        <label>Show
+          <select id="trail" data-tip="How many days of detections are on the map at once">
+            <option value="1">that day only</option>
+            <option value="3">3 days</option>
+            <option value="7">7 days</option>
+            <option value="30">30 days</option>
+            <option value="0">the whole range</option>
+          </select>
+        </label>
+        <label>Speed
+          <select id="speed"><option value="3">slow</option><option value="8" selected>normal</option><option value="20">fast</option></select>
+        </label>
+        <span class="grow"></span>
+        <span id="clock"></span>
+      </div>
+      <canvas id="timeline" aria-label="Detections per day in the area; click to pick a day"></canvas>
+    </div>
+  </div>
+
+  <aside id="side">
+    <section>
+      <h2>1 · Area</h2>
+      <div class="row">
+        <button id="draw" aria-pressed="false" data-tip="Click on the map to add corners. Double-click, or click the first corner, to finish. Esc cancels.">Draw area</button>
+        <button id="zoom-area" hidden>Zoom to it</button>
+        <button id="clear-area" hidden>Remove</button>
+      </div>
+      <p id="area-info" class="small muted">No area yet. Zoom to the place you care about, then draw around it.</p>
+    </section>
+
+    <section>
+      <h2>2 · Dates</h2>
+      <div class="row"><input type="date" id="start" aria-label="First day"><span class="muted">to</span><input type="date" id="end" aria-label="Last day"></div>
+      <div class="row presets" id="presets">
+        <button data-days="30">30 days</button><button data-days="365">1 year</button><button data-days="1826">5 years</button><button data-days="0">Since 2012</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>3 · Detections <span class="info" data-tip="Each satellite passes about twice a day. A detection is one hot pixel it saw, not a whole fire.">i</span></h2>
+      <div id="sensors"></div>
+    </section>
+
+    <section>
+      <button id="go" class="primary wide" disabled>Show detections</button>
+      <div id="plan" class="small" hidden></div>
+      <div id="progress" hidden><div id="bar"><i></i></div><div class="row"><span id="progress-text" class="small muted grow"></span><button id="cancel">Stop</button></div></div>
+    </section>
+
+    <section>
+      <h2>Not connected yet</h2>
+      <div id="planned"></div>
+    </section>
+  </aside>
+</main>
+
+<section id="tab-sources" class="tab doc" hidden><div id="sources-doc"></div></section>
+
+<section id="tab-about" class="tab doc" hidden><div>
+  <h2>What this shows, and what it does not</h2>
+  <p class="lead">Every dot is one <b>hot pixel</b> that a satellite flagged as it passed over. It is evidence that something was burning or very hot there at that moment. It is not a measurement of a fire's size, and it says nothing about the cause.</p>
+  <h3>How to read a dot</h3>
+  <ul>
+    <li><b>It is a pixel, not a point.</b> VIIRS pixels are about 375 m across and MODIS pixels about 1 km, and both are larger near the edge of the satellite's view. The dot is the middle of the pixel; the heat can be anywhere inside it.</li>
+    <li><b>One fire makes many dots.</b> A large fire fills several pixels, and each satellite that passes records it again.</li>
+    <li><b>Satellites pass at fixed times.</b> At most places each one passes about twice a day, near 01:30 and 13:30 local time (several times a day near the poles). A fire that starts and ends between passes is never seen.</li>
+    <li><b>No dot does not mean no fire.</b> Cloud and thick smoke hide the ground. Small or cool fires fall below what the sensor can detect.</li>
+    <li><b>Some places are always hot.</b> Gas flares, steel works, cement kilns and volcanoes show up again and again. A dot there on a given day proves little by itself.</li>
+    <li><b>Confidence.</b> Faint dots are "low confidence": by day these are often sunlight glinting off water, roofs or solar panels. They are drawn but left out of the chart.</li>
+    <li><b>Strength (MW)</b> is the heat the pixel was radiating. It is a rough guide to intensity, not to area.</li>
+    <li><b>Provisional and final.</b> The newest months are "near real time" data. A few months later NASA replaces them with a checked, final version, and this tool swaps them in.</li>
+  </ul>
+  <h3>The satellites</h3>
+  <p>NOAA-20 and NOAA-21 carry the VIIRS sensor and are the ones running today. S-NPP (VIIRS) stopped in November 2026 and Terra (MODIS) in December 2026; Aqua (MODIS) is expected to stop in 2027. More satellites in orbit mean more dots for the same fire, so compare years with care.</p>
+  <h3>Disclaimer</h3>
+  <p>Fire data: NASA FIRMS (LANCE). NASA provides it "as is" and advises against using it for tactical decisions or to judge conditions at a local scale. This tool is not affiliated with or endorsed by NASA.</p>
+</div></section>
+
+<div id="tip" hidden></div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

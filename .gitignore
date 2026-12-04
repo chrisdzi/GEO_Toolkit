@@ -1,0 +1,22 @@
+# secrets and local settings
+.env
+settings.toml
+
+# downloaded data never goes in the repo
+/data/
+hotspot-data/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# editors and tools
+.claude/
+.vscode/
+.idea/

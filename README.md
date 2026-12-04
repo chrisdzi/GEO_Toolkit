@@ -1,0 +1,108 @@
+# Hotspot Explorer
+
+Draw an area on a world map, pick dates, and look at every fire detection NASA's
+satellites recorded there: day by day on the map, and as a chart over time. Data is
+downloaded once, kept on your computer, and never downloaded twice.
+
+It runs on your own machine (Windows, macOS or Linux) and opens in your browser. No
+account is needed to start.
+
+> **Status: early development (0.1).** The map, area drawing, downloading, day view,
+> tooltips and the chart work. See [What is planned](#what-is-planned).
+
+## Start
+
+You need Python 3.11 or newer.
+
+```
+git clone <this repository>
+cd hotspot-explorer
+python -m venv .venv
+.venv\Scripts\activate          (macOS/Linux: source .venv/bin/activate)
+pip install -e .
+hotspots serve
+```
+
+Your browser opens at `http://127.0.0.1:8780`. Then:
+
+1. Zoom to a place and press **Draw area**. Click to add corners; double-click to finish.
+2. Pick the dates.
+3. Press **Show detections**. The first time, the tool downloads what it needs (a few
+   seconds per year for most areas) and tells you first if it will take long.
+4. Click the chart, use the arrow keys or press Play to move through the days. Hover a
+   dot for its details.
+
+The first download needs an internet connection; after that, everything you have
+already fetched works offline (the background map still needs a connection).
+
+## Where the data comes from
+
+| What | From | Key needed |
+|---|---|---|
+| Fire detections, 2000 to a few days ago | The [Portolan mirror](https://github.com/portolan-mirrors/firms-catalog) of NASA's FIRMS archive on Source Cooperative | No |
+| The most recent days | NASA FIRMS directly (planned for the next version) | Free key |
+| Background map | Sentinel-2 cloudless by EOX; OpenStreetMap | No |
+
+Details, including how to get the free NASA key and how to reuse a bulk copy of FIRMS
+you already hold, are in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
+
+Downloaded data lives in a folder called `hotspot-data` in your home folder (change it
+with `hotspots serve --data SOME/FOLDER`). It is plain parquet files, one per 5-degree
+square of the world per year. Delete a file and it is downloaded again when needed.
+
+## How to read what you see
+
+Every dot is one **hot pixel** that a satellite flagged as it passed over.
+
+- It is a pixel (375 m for VIIRS, 1 km for MODIS), not a point, and not a whole fire.
+- Satellites pass about twice a day. A fire between passes is not seen.
+- Cloud hides fires. **No dot does not mean no fire.**
+- Gas flares, steel works and volcanoes are hot every day. A dot there proves little.
+- Faint dots are low-confidence detections, often sun glint. They are left out of the chart.
+- The newest months are provisional ("near real time") and are replaced by NASA's final
+  version a few months later; the tool swaps them in.
+
+The satellites running today are NOAA-20 and NOAA-21. S-NPP stopped in November 2026 and
+Terra in December 2026. More satellites mean more dots for the same fire, so compare
+years with care.
+
+## From the command line
+
+```
+hotspots fetch --bbox 36 47 38 49 --start 2024-01-01 --end 2024-12-31
+```
+
+```python
+from hotspots import store
+from hotspots.regions import Area
+
+df = store.detections(Area.from_bbox(36, 47, 38, 49), "2024-01-01", "2024-12-31")
+```
+
+## What is planned
+
+- Activity compared with what is typical for the time of year.
+- Cloud on the days you look at, so empty days can be told from hidden ones.
+- A sub-area compared with its surroundings: always hot, seasonal, or a one-off event.
+- The newest days straight from NASA, the last-24-hours world view, saved areas, export.
+- Later: other satellites (ECOSTRESS, Sentinel-2 by date, Sentinel-1 radar).
+
+## Tests
+
+```
+pip install -e .[dev]
+pytest
+```
+
+The tests use made-up data and need no network.
+
+## Credits and disclaimer
+
+Fire data: NASA FIRMS (LANCE), republished by the Portolan project. We acknowledge the
+use of data from NASA's Fire Information for Resource Management System (FIRMS), part of
+NASA's Earth Science Data and Information System (ESDIS). NASA provides the data "as is"
+and advises against using it for tactical decisions or to judge conditions at a local
+scale. This project is not affiliated with or endorsed by NASA.
+
+Full credits and terms for every data source and map layer: [ATTRIBUTION.md](ATTRIBUTION.md).
+Code: MIT licence.

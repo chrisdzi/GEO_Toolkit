@@ -2,6 +2,27 @@
 
 Newest first. What changed and why, in plain words.
 
+## 2026-12-04 — grey maps, red dots, pixel-size squares, one VIIRS tick box
+
+Asked for by the user after trying the page.
+- Base maps: "Grey map, dark" and "Grey map, light" (OpenStreetMap tiles with the colour
+  removed by a CSS filter, so no new provider or key). The chosen base map is remembered.
+- Dots are red for fire and coloured by sensor, not by satellite: VIIRS red, MODIS pale
+  red with a dark edge. The chart is stacked the same way; its tooltip still lists each
+  satellite.
+- From zoom 10 a detection is drawn as a square the size of its pixel (the scan and
+  track sizes NASA reports per detection: about 375 m for VIIRS, 1 km for MODIS, larger
+  toward the edge of the swath), with the centre marked. Drawn upright; the real pixel
+  is turned a few degrees with the orbit. Hovering anywhere inside the square shows the
+  tooltip. MODIS is drawn under VIIRS.
+- Satellites are grouped: one tick box for VIIRS and one for MODIS, each with a "choose"
+  link to tick single satellites. Reason: the satellites of one sensor give the same
+  product, so most users never need them apart.
+- Because more satellites mean more detections of the same fire, the chart now marks the
+  dates inside the range where a ticked satellite starts or ends ("S-NPP ends"), and
+  the bar tooltip says when fewer of the ticked satellites were flying.
+- The play controls wrap in a narrow window instead of running under the side panel.
+
 ## 2026-12-04 — example area, automatic tests, checks before release
 
 - Built-in example: "try the example" opens the July 2023 Rhodes wildfire from a small

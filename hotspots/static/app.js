@@ -26,7 +26,12 @@ const css = (name) => getComputedStyle(document.documentElement).getPropertyValu
 const hhmm = (min) => { const m = ((Math.round(min) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
 const duration = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} seconds` : s < 5400 ? `${Math.round(s / 60)} minutes` : `${(s / 3600).toFixed(1)} hours`);
 
-const SAT_COLOR = {};
+const SAT_COLOR = {};            // satellite id -> its sensor's colour
+const GROUPS = ["VIIRS", "MODIS"];
+const GROUP = {                  // filled in start(): colour, outline, label, tip
+  VIIRS: { label: "VIIRS", pixel: "375 m pixels" },
+  MODIS: { label: "MODIS", pixel: "1 km pixels" },
+};
 const CONF = ["low", "nominal", "high"];
 
 // ---------- tooltip ----------
@@ -57,13 +62,14 @@ const S = {
   data: null, frame: 0, trail: 1, speed: 8, playing: false,
   live: null, liveOn: false,   // the world's last 24 hours
   photo: false,                // NASA's image of the selected day under the dots
+  base: "Satellite with labels",
 };
 let map, dots, areaLayer = null;
 const sat = (id) => S.meta.satellites.find((s) => s.id === id);
 
 function save() {
   try {
-    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, liveOn: S.liveOn, photo: S.photo }));
+    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, base: S.base, liveOn: S.liveOn, photo: S.photo }));
   } catch (e) { /* no storage */ }
 }
 function restore() {
@@ -76,6 +82,7 @@ function restore() {
     if (Array.isArray(o.sats)) S.sats = new Set(o.sats.filter((s) => sat(s)));
     if (o.start && o.end && o.start <= o.end) { S.start = o.start; S.end = Math.min(o.end, toNum(S.meta.today)); }
     if ([0, 1, 3, 7, 30].includes(o.trail)) S.trail = o.trail;
+    if (typeof o.base === "string") S.base = o.base;
   } catch (e) { /* ignore a bad saved state */ }
 }
 
@@ -155,7 +162,7 @@ function showExample() {
   S.example = true;
   S.start = toNum(ex.start); S.end = toNum(ex.end); S.trail = 1;
   for (const s of S.meta.satellites) S.sats.add(s.id);
-  for (const cb of document.querySelectorAll("#sensors input")) cb.checked = true;
+  syncSensors();
   syncInputs();
   save();
   map.fitBounds(areaLayer.getBounds(), { padding: [30, 30] });
@@ -374,6 +381,12 @@ function prepare(d) {
     for (let i = 0; i < src.length; i++) out[Math.floor(i / d.bin)] += src[i];
     d.binned[s] = out;
   }
+  d.groups = GROUPS.filter((gp) => d.satellites.some((x) => sat(x).sensor === gp));
+  d.grouped = {};
+  for (const gp of d.groups) {
+    d.grouped[gp] = new Array(d.bins).fill(0);
+    for (const x of d.satellites) if (sat(x).sensor === gp) d.binned[x].forEach((v, i) => { d.grouped[gp][i] += v; });
+  }
 }
 function busiestRecent(d) {                                 // open on the latest day that has detections
   for (let f = d.days - 1; f >= 0; f--) if (d.off && d.off[f + 1] > d.off[f]) return f;
@@ -398,7 +411,10 @@ function describe() {
       + (behind ? ` · data reaches ${nice(toNum(d.data_to.slice(0, 10)))}` : ""));
     for (const s of d.satellites) shown.add(s);
   }
-  for (const s of S.meta.satellites) if (shown.has(s.id)) lg.append(el("div", { class: "row" }, el("span", { class: "swatch", style: `background:${SAT_COLOR[s.id]}` }), s.label));
+  for (const gp of GROUPS) {
+    if (!S.meta.satellites.some((x) => x.sensor === gp && shown.has(x.id))) continue;
+    lg.append(el("div", { class: "row" }, el("span", { class: "swatch " + gp.toLowerCase(), style: `background:${GROUP[gp].color}` }), `${GROUP[gp].label} · ${GROUP[gp].pixel}`));
+  }
   if (d && d.mode === "points") {
     if (d.low_confidence) lg.append(el("div", { class: "row" }, el("span", { class: "swatch faint", style: "background:#f0efec" }), "faint = low confidence"));
   }
@@ -465,19 +481,42 @@ function drawMap() {
   const [lo, hi] = windowFrames();
   paint(g, d, d.off[lo], d.off[hi + 1], W, H);
 }
+const KM_ROUND = 40075.017;                                // the equator, km
+const FOOTPRINT_ZOOM = 10;                                 // from here on a pixel can be wider than its dot
 function paint(g, d, a, b, W, H) {                          // rows a..b of one data set
   const { scale, ox, oy } = projector();
   const z = map.getZoom(), r = z >= 11 ? 5 : z >= 8 ? 4 : z >= 6 ? 3 : 2, h = r / 2;
+  const big = z >= FOOTPRINT_ZOOM && d.scan;
+  g.lineWidth = 1;
   for (let pass = 0; pass < 2; pass++) {                    // low confidence first and faint, the rest on top
-    g.globalAlpha = pass === 0 ? 0.3 : 0.9;
-    for (let s = 0; s < d.satellites.length; s++) {
+    const alpha = pass === 0 ? 0.3 : 0.9;
+    for (let s = d.satellites.length - 1; s >= 0; s--) {    // MODIS first, so the sharper VIIRS pixels sit on top
       if (!S.sats.has(d.satellites[s])) continue;
-      g.fillStyle = SAT_COLOR[d.satellites[s]];
+      const gp = GROUP[sat(d.satellites[s]).sensor];
+      g.fillStyle = gp.color;
+      g.strokeStyle = gp.line;
+      const ring = gp.ring && r >= 3;                        // MODIS dots carry an outline
+      g.globalAlpha = alpha;
       for (let i = a; i < b; i++) {
         if (d.s[i] !== s || ((d.flags[i] >> 1 & 3) === 0) !== (pass === 0)) continue;
         const x = d.mx[i] * scale - ox, y = d.my[i] * scale - oy;
-        if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
+        if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
+        if (big && d.scan[i]) {
+          // the ground the sensor pixel covered: scan km across the track, track km along it.
+          // Drawn square to the map; the real pixel is turned a few degrees with the orbit.
+          const k = scale / (KM_ROUND * Math.cos(d.lat[i] * Math.PI / 180));
+          const w = d.scan[i] * k, t = (d.track[i] || d.scan[i]) * k;
+          if (w > r + 2) {
+            g.globalAlpha = alpha * 0.2;
+            g.fillRect(x - w / 2, y - t / 2, w, t);
+            g.globalAlpha = alpha;
+            g.strokeRect(Math.round(x - w / 2) + 0.5, Math.round(y - t / 2) + 0.5, Math.round(w), Math.round(t));
+            g.fillRect(x - 1, y - 1, 2, 2);
+            continue;
+          }
+        }
         g.fillRect(x - h, y - h, r, r);
+        if (ring) g.strokeRect(x - h - 0.5, y - h - 0.5, r + 1, r + 1);
       }
     }
   }
@@ -485,12 +524,19 @@ function paint(g, d, a, b, W, H) {                          // rows a..b of one 
 }
 function nearestDetection(px, py) {                         // -> [data set, row] or null
   const { scale, ox, oy } = projector();
-  let best = null, bd = 49;
+  const big = map.getZoom() >= FOOTPRINT_ZOOM;
+  let best = null, bd = Infinity;
   const scan = (d, a, b) => {
     if (b - a > 400000) return;
     for (let i = a; i < b; i++) {
-      const q = (d.mx[i] * scale - ox - px) ** 2 + (d.my[i] * scale - oy - py) ** 2;
-      if (q < bd && S.sats.has(d.satellites[d.s[i]])) { bd = q; best = [d, i]; }
+      const dx = d.mx[i] * scale - ox - px, dy = d.my[i] * scale - oy - py, q = dx * dx + dy * dy;
+      if (q >= bd) continue;
+      let hit = q < 49;                                     // near the dot, or inside the drawn pixel
+      if (!hit && big && d.scan[i]) {
+        const k = scale / (KM_ROUND * Math.cos(d.lat[i] * Math.PI / 180));
+        hit = Math.abs(dx) <= d.scan[i] * k / 2 && Math.abs(dy) <= (d.track[i] || d.scan[i]) * k / 2;
+      }
+      if (hit && S.sats.has(d.satellites[d.s[i]])) { bd = q; best = [d, i]; }
     }
   };
   if (S.liveOn && S.live && S.live.lat) scan(S.live, 0, S.live.lat.length);
@@ -547,11 +593,22 @@ function drawBars(canvas, o) {
       const v = o.series[s][i];
       if (!v) continue;
       const h = Math.max(1, v / max * ph);
-      g.fillStyle = SAT_COLOR[s];
+      g.fillStyle = o.color[s];
       g.fillRect(padL + i * bw, y - h, Math.max(1, bw - gap), h);
       y -= h;
     }
   }
+  g.save();                                                 // a satellite starting or ending changes the counts
+  g.setLineDash([3, 3]); g.strokeStyle = css("--mark"); g.fillStyle = css("--mark"); g.font = "10.5px system-ui, sans-serif";
+  g.textBaseline = "top";
+  let row = 0;
+  for (const m of o.marks || []) {
+    const x = Math.round(padL + m.bin * bw) + 0.5, left = x > W - 130;
+    g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + ph); g.stroke();
+    g.textAlign = left ? "right" : "left";
+    g.fillText(m.label, x + (left ? -4 : 4), padT + 1 + 12 * (row++ % 2));
+  }
+  g.restore();
   if (o.cursor) { g.fillStyle = "#f0efec"; g.fillRect(padL + (o.cursor[1] + 1) * bw - 1, padT, 1.5, ph); }
   g.fillStyle = css("--muted"); g.textBaseline = "alphabetic";
   const ticks = Math.max(2, Math.min(7, Math.floor(pw / 110)));
@@ -581,9 +638,12 @@ function barAt(canvas, e) {
 function barTip(o, i, e) {
   const d0 = o.t0 + i * o.step, d1 = Math.min(o.last, d0 + o.step - 1);
   let html = `<b>${d0 === d1 ? nice(d0) : nice(d0) + " – " + nice(d1)}</b>`, total = 0;
-  for (const s of o.sats) {
-    total += o.series[s][i];
-    html += `<div class="trow"><span class="swatch" style="background:${SAT_COLOR[s]}"></span><span>${sat(s).label}</span><span>${o.series[s][i].toLocaleString("en-US")}</span></div>`;
+  for (const gp of o.sats) {
+    total += o.series[gp][i];
+    html += `<div class="trow"><span class="swatch ${gp.toLowerCase()}" style="background:${o.color[gp]}"></span><span>${GROUP[gp].label}</span><span>${o.series[gp][i].toLocaleString("en-US")}</span></div>`;
+    if (o.members[gp].length > 1) for (const x of o.members[gp]) html += `<div class="trow part"><span>${sat(x).label}</span><span>${o.raw[x][i].toLocaleString("en-US")}</span></div>`;
+    const flying = o.members[gp].filter((x) => toNum(sat(x).from) <= d1 && (!sat(x).to || toNum(sat(x).to) >= d0)).length;
+    if (flying < o.members[gp].length) html += `<div class="trow part dim"><span>${flying} of the ${o.members[gp].length} ticked satellites flying</span><span></span></div>`;
   }
   if (o.sats.length > 1) html += `<div class="trow"><span></span><span>All</span><span>${total.toLocaleString("en-US")}</span></div>`;
   html += (o.nodata || []).some(([a, b]) => i >= a && i <= b)
@@ -592,9 +652,18 @@ function barTip(o, i, e) {
   showTip(html, e.clientX, e.clientY);
 }
 function timelineOpts() {
-  const d = S.data, [lo, hi] = windowFrames();
+  const d = S.data, [lo, hi] = windowFrames(), last = d.t0 + d.days - 1;
   const nodata = (d.no_data || []).map(([a, b]) => [Math.ceil(a / d.bin), Math.floor((b + 1) / d.bin) - 1]).filter(([a, b]) => a <= b);
-  return { series: d.binned, sats: d.satellites, t0: d.t0, step: d.bin, last: d.t0 + d.days - 1, nodata,
+  const members = {}, color = {}, marks = [];
+  for (const gp of d.groups) { members[gp] = d.satellites.filter((x) => sat(x).sensor === gp); color[gp] = GROUP[gp].color; }
+  for (const x of d.satellites) {                            // where the number of satellites changes inside the range
+    const info = sat(x);
+    for (const [n, word] of [[toNum(info.from), "starts"], [info.to ? toNum(info.to) + 1 : null, "ends"]]) {
+      if (n != null && n > d.t0 && n <= last) marks.push({ day: n, bin: (n - d.t0) / d.bin, label: `${info.label} ${word}` });
+    }
+  }
+  marks.sort((a, b) => a.day - b.day);
+  return { series: d.grouped, raw: d.binned, sats: d.groups, members, color, marks, t0: d.t0, step: d.bin, last, nodata,
     cursor: [Math.floor(lo / d.bin), Math.floor(hi / d.bin)] };
 }
 function drawTimeline() {
@@ -604,23 +673,55 @@ function drawTimeline() {
 }
 
 // ---------- panel ----------
+/* One tick box per sensor; its satellites are behind "choose satellites". The satellites of
+   one sensor fly the same instrument and give the same product, so they are shown as one. */
 function buildSensors() {
   const box = $("#sensors");
-  for (const group of ["VIIRS", "MODIS"]) {
-    box.append(el("h3", { text: group === "VIIRS" ? "VIIRS · 375 m pixels" : "MODIS · 1 km pixels, back to 2000" }));
-    for (const s of S.meta.satellites.filter((x) => x.sensor === group)) {
-      const cb = el("input", { type: "checkbox", checked: S.sats.has(s.id), "data-sat": s.id });
-      cb.addEventListener("change", () => {
-        cb.checked ? S.sats.add(s.id) : S.sats.delete(s.id);
-        save();
-        if (S.data) loadPoints(); else { describe(); drawAll(); }
-      });
-      const span = s.to ? `${s.from.slice(0, 4)} to ${nice(toNum(s.to))}` : `since ${s.from.slice(0, 4)}`;
-      box.append(el("label", { class: "check" + (s.to ? " off" : ""), "data-tip": `<b>${s.label}</b> carries the ${s.sensor} sensor (${s.pixel} pixels).<br>Data from ${nice(toNum(s.from))}${s.to ? " until it stopped on " + nice(toNum(s.to)) : " to today"}.` }, cb,
-        el("span", { class: "swatch", style: `background:${SAT_COLOR[s.id]}` }),
-        el("span", { class: "name", text: s.label }), el("span", { class: "sub", text: span })));
+  box.replaceChildren();
+  for (const gp of GROUPS) {
+    const sats = S.meta.satellites.filter((x) => x.sensor === gp);
+    const all = el("input", { type: "checkbox", "data-group": gp });
+    all.addEventListener("change", () => {
+      for (const x of sats) all.checked ? S.sats.add(x.id) : S.sats.delete(x.id);
+      satsChanged();
+    });
+    const more = el("button", { class: "link", "aria-expanded": "false", "data-more": gp });
+    const list = el("div", { class: "members", hidden: true });
+    more.addEventListener("click", () => {
+      list.hidden = !list.hidden;
+      more.setAttribute("aria-expanded", String(!list.hidden));
+      syncSensors();
+    });
+    for (const x of sats) {
+      const cb = el("input", { type: "checkbox", "data-sat": x.id });
+      cb.addEventListener("change", () => { cb.checked ? S.sats.add(x.id) : S.sats.delete(x.id); satsChanged(); });
+      const span = x.to ? `${x.from.slice(0, 4)} to ${nice(toNum(x.to))}` : `since ${x.from.slice(0, 4)}`;
+      list.append(el("label", { class: "check" + (x.to ? " off" : ""), "data-tip": `<b>${x.label}</b> carries the ${x.sensor} sensor.<br>Data from ${nice(toNum(x.from))}${x.to ? " until it stopped on " + nice(toNum(x.to)) : " to today"}.` }, cb,
+        el("span", { class: "name", text: x.label }), el("span", { class: "sub", text: span })));
     }
+    box.append(el("div", { class: "group" },
+      el("label", { class: "check", "data-tip": GROUP[gp].tip }, all,
+        el("span", { class: "swatch " + gp.toLowerCase(), style: `background:${GROUP[gp].color}` }),
+        el("span", { class: "name", text: GROUP[gp].label }), el("span", { class: "sub", text: GROUP[gp].pixel })),
+      more, list));
   }
+  syncSensors();
+}
+function syncSensors() {                                    // tick boxes and labels from S.sats
+  for (const gp of GROUPS) {
+    const sats = S.meta.satellites.filter((x) => x.sensor === gp), on = sats.filter((x) => S.sats.has(x.id)).length;
+    const all = $(`#sensors [data-group="${gp}"]`), more = $(`#sensors [data-more="${gp}"]`);
+    all.checked = on === sats.length;
+    all.indeterminate = on > 0 && on < sats.length;
+    const open = more.getAttribute("aria-expanded") === "true";
+    more.textContent = (on === sats.length || on === 0 ? `${sats.length} satellites` : `${on} of ${sats.length} satellites`) + (open ? " · hide" : " · choose");
+    for (const x of sats) $(`#sensors [data-sat="${x.id}"]`).checked = S.sats.has(x.id);
+  }
+}
+function satsChanged() {
+  syncSensors();
+  save();
+  if (S.data) loadPoints(); else { describe(); drawAll(); }
 }
 function showTab(name, anchor) {
   for (const o of document.querySelectorAll("nav button")) o.setAttribute("aria-selected", o.dataset.tab === name);
@@ -781,7 +882,12 @@ function wireMap() {
     L.tileLayer(EOX + "overlay_bright_3857/default/g/{z}/{y}/{x}.png", { attribution: "Labels © OpenStreetMap contributors, EOX", maxZoom: 16, maxNativeZoom: 13, noWrap: true, zIndex: 3 }),
   ]).addTo(map);
   const street = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: `© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors | ${fire}`, maxZoom: 16, noWrap: true, zIndex: 1 });
-  L.control.layers({ "Satellite with labels": hybrid, "Street map": street }, null, { position: "topleft" }).addTo(map);
+  // grey maps: the street map's own tiles with the colour taken out (see .grey-dark / .grey-light)
+  const grey = (cls) => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: street.options.attribution, maxZoom: 16, noWrap: true, zIndex: 1, className: cls });
+  const bases = { "Satellite with labels": hybrid, "Grey map, dark": grey("grey-dark"), "Grey map, light": grey("grey-light"), "Street map": street };
+  if (bases[S.base] && bases[S.base] !== hybrid) { map.removeLayer(hybrid); bases[S.base].addTo(map); }
+  L.control.layers(bases, null, { position: "topleft" }).addTo(map);
+  map.on("baselayerchange", (e) => { S.base = e.name; save(); });
   dots = el("canvas", { id: "dots" });
   map.getContainer().append(dots);
   map.on("move", drawMap);
@@ -802,7 +908,11 @@ function wireMap() {
 
 async function start() {
   S.meta = await (await api("/api/meta")).json();
-  for (const s of S.meta.satellites) SAT_COLOR[s.id] = css("--sat-" + s.id);
+  for (const gp of GROUPS) Object.assign(GROUP[gp], { color: css("--" + gp.toLowerCase()), line: css("--" + gp.toLowerCase() + "-line") });
+  GROUP.MODIS.ring = true;
+  GROUP.VIIRS.tip = "<b>VIIRS</b> is the sharper sensor (375 m pixels). Three satellites have carried it and their detections are the same kind of data, so they are shown together.<br>More satellites means more passes a day and more dots for the same fire: one satellite until 2018, two until 2023, three until S-NPP stopped in Nov 2026, two since. The chart marks those dates.";
+  GROUP.MODIS.tip = "<b>MODIS</b> is the older, coarser sensor (1 km pixels) on Terra and Aqua. Its record goes back to 2000, so it is the one to use for years before 2012. Terra stopped in Dec 2026.";
+  for (const x of S.meta.satellites) SAT_COLOR[x.id] = GROUP[x.sensor].color;
   S.end = toNum(S.meta.today);
   S.start = S.end - 364;
   restore();

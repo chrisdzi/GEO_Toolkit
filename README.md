@@ -1,4 +1,7 @@
-# Hotspot Explorer
+# GEO_Toolkit
+
+Open satellite data made easy to pull, look at and analyse. The first tool is
+**Hotspot Explorer**, for NASA's fire detections.
 
 Draw an area on a world map, pick dates, and look at every fire detection NASA's
 satellites recorded there: day by day on the map, and as a chart over time. Data is
@@ -7,7 +10,7 @@ downloaded once, kept on your computer, and never downloaded twice.
 It runs on your own machine (Windows, macOS or Linux) and opens in your browser. No
 account is needed to start.
 
-> **Status: early development (0.1).** The map, area drawing and saved areas,
+> **Status: version 0.1, the first release.** The map, area drawing and saved areas,
 > downloading (history and the newest days), the day view, tooltips, the chart, the
 > last-24-hours world view and the daily photo from space work.
 > See [What is planned](#what-is-planned).

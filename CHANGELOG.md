@@ -2,6 +2,18 @@
 
 Newest first. What changed and why, in plain words.
 
+## 2026-12-04 — version 0.1.0 (V1)
+
+- The photo from space is now a true overlay: it sits in its own layer above whichever
+  base map is chosen (and above the satellite map's labels), with a faint-to-solid
+  slider. It no longer looks like, or interferes with, the satellite base map.
+- The dark grey map is the default base map.
+- Removed the date shortcut buttons (30 days, 1 year, 5 years, since 2012): the two date
+  boxes are the only date controls.
+- Removed the "Not connected yet" list from the map's side panel. Planned sources are
+  still described on the Data sources tab.
+- README title is GEO_Toolkit (the repository's name); licence copyright is chrisdzi.
+
 ## 2026-12-04 — grey maps, red dots, pixel-size squares, one VIIRS tick box
 
 Asked for by the user after trying the page.

@@ -71,9 +71,6 @@
     <section>
       <h2>2 · Dates</h2>
       <div class="row"><input type="date" id="start" aria-label="First day"><span class="muted">to</span><input type="date" id="end" aria-label="Last day"></div>
-      <div class="row presets" id="presets">
-        <button data-days="30">30 days</button><button data-days="365">1 year</button><button data-days="1826">5 years</button><button data-days="0">Since 2012</button>
-      </div>
     </section>
 
     <section>
@@ -92,15 +89,14 @@
       <label class="check" data-tip="Every detection in the world from the last 24 hours, straight from NASA (about 8 MB, refreshed hourly). Works without drawing an area. Uses the satellites ticked above.">
         <input type="checkbox" id="live"><span class="name">Last 24 hours, whole world</span></label>
       <p id="live-info" class="small muted note"></p>
-      <label class="check" data-tip="NASA's true-colour image for the day you are looking at, under the dots, so you can see cloud and smoke. Detail stops at about 250 m. Streamed, nothing is stored.">
+      <label class="check" data-tip="NASA's true-colour image for the day you are looking at, laid over whichever base map you chose and under the dots, so you can see cloud and smoke. The base map is not changed; the slider lets it show through. Detail stops at about 250 m. Streamed, nothing is stored.">
         <input type="checkbox" id="photo"><span class="name">Photo from space for the selected day</span></label>
+      <div id="photo-opts" class="note" hidden>
+        <label class="small muted row">Faint <input type="range" id="photo-opacity" min="20" max="100" step="5" aria-label="How solid the photo is"> solid</label>
+      </div>
       <p id="photo-info" class="small muted note"></p>
     </section>
 
-    <section>
-      <h2>Not connected yet</h2>
-      <div id="planned"></div>
-    </section>
   </aside>
 </main>
 

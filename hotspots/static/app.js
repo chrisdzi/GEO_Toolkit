@@ -62,14 +62,15 @@ const S = {
   data: null, frame: 0, trail: 1, speed: 8, playing: false,
   live: null, liveOn: false,   // the world's last 24 hours
   photo: false,                // NASA's image of the selected day under the dots
-  base: "Satellite with labels",
+  photoOpacity: 0.8,
+  base: "Grey map, dark",
 };
 let map, dots, areaLayer = null;
 const sat = (id) => S.meta.satellites.find((s) => s.id === id);
 
 function save() {
   try {
-    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, base: S.base, liveOn: S.liveOn, photo: S.photo }));
+    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, base: S.base, liveOn: S.liveOn, photo: S.photo, photoOpacity: S.photoOpacity }));
   } catch (e) { /* no storage */ }
 }
 function restore() {
@@ -83,6 +84,7 @@ function restore() {
     if (o.start && o.end && o.start <= o.end) { S.start = o.start; S.end = Math.min(o.end, toNum(S.meta.today)); }
     if ([0, 1, 3, 7, 30].includes(o.trail)) S.trail = o.trail;
     if (typeof o.base === "string") S.base = o.base;
+    if (o.photoOpacity >= 0.2 && o.photoOpacity <= 1) S.photoOpacity = o.photoOpacity;
   } catch (e) { /* ignore a bad saved state */ }
 }
 
@@ -730,11 +732,6 @@ function showTab(name, anchor) {
   if (anchor) document.getElementById(anchor)?.scrollIntoView();
 }
 function buildSources() {
-  const planned = $("#planned");
-  for (const s of S.meta.sources.filter((x) => x.status === "planned")) {
-    planned.append(el("div", { class: "planned" }, el("b", { text: s.title }), el("span", { text: s.detail }),
-      el("a", { text: "How this will connect", onclick: () => showTab("sources", "src-" + s.anchor) })));
-  }
   const word = { connected: ["Working", "ok"], needs_key: ["Needs a free key", "key"], planned: ["Not built yet", ""], off: ["Not set up", ""] };
   const card = (s, body) => el("div", { class: "card", id: "src-" + s.anchor },
     el("div", { class: "hd" }, el("b", { text: s.title }), el("span", { class: "badge " + word[s.status][1], text: word[s.status][0] })),
@@ -785,16 +782,6 @@ function wire() {
     }, 500);
   };
   for (const i of [$("#start"), $("#end")]) { i.addEventListener("change", onDate); i.min = S.meta.first_day; i.max = S.meta.today; }
-  $("#presets").addEventListener("click", (e) => {
-    if (!e.target.dataset.days) return;
-    const days = +e.target.dataset.days;
-    S.end = toNum(S.meta.today);
-    S.start = days ? S.end - days + 1 : toNum("2012-01-20");
-    S.example = false;
-    for (const i of [$("#start"), $("#end")]) i.classList.remove("bad");
-    syncInputs();
-    save();
-  });
   $("#go").addEventListener("click", go);
   if (S.meta.example) $("#example").textContent = "try the example: " + S.meta.example.name;
   $("#example").addEventListener("click", (e) => { e.preventDefault(); showExample(); });
@@ -802,6 +789,8 @@ function wire() {
   $("#live").addEventListener("change", (e) => setLive(e.target.checked));
   $("#photo").checked = S.photo;
   $("#photo").addEventListener("change", (e) => { S.photo = e.target.checked; save(); syncPhoto(); });
+  $("#photo-opacity").value = String(Math.round(S.photoOpacity * 100));
+  $("#photo-opacity").addEventListener("input", (e) => { S.photoOpacity = e.target.value / 100; if (photo) photo.setOpacity(S.photoOpacity); save(); });
   $("#cancel").addEventListener("click", () => api("/api/cancel", {}));
   $("#play").addEventListener("click", () => play(!S.playing));
   const hold = (btn, step) => {                       // click = one day, hold = repeat
@@ -856,8 +845,10 @@ function syncPhoto() {
   if (!S.photo) {
     if (photo) { map.removeLayer(photo); photo = null; photoDay = null; }
     $("#photo-info").textContent = "";
+    $("#photo-opts").hidden = true;
     return;
   }
+  $("#photo-opts").hidden = false;
   if (S.playing) return;                                    // one image per day is too much to stream while playing
   const today = toNum(S.meta.today);
   const n = Math.min(today, S.data && S.data.days ? S.data.t0 + S.frame : today - 1);
@@ -866,7 +857,7 @@ function syncPhoto() {
     photoDay = n;
     const url = GIBS.replace("{layer}", photoSource(n)).replace("{day}", toIso(n));
     if (photo) photo.setUrl(url);
-    else photo = L.tileLayer(url, { maxZoom: 16, maxNativeZoom: 9, zIndex: 2, noWrap: true, attribution: 'Daily image: <a href="https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api" target="_blank" rel="noopener">NASA GIBS</a>' }).addTo(map);
+    else photo = L.tileLayer(url, { pane: "photo", opacity: S.photoOpacity, maxZoom: 16, maxNativeZoom: 9, noWrap: true, attribution: 'Daily image: <a href="https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api" target="_blank" rel="noopener">NASA GIBS</a>' }).addTo(map);
     $("#photo-info").textContent = `Showing ${nice(n)}, one daytime pass. Zoom out if it looks blurred.`;
   }, 300);
 }
@@ -880,12 +871,15 @@ function wireMap() {
   const hybrid = L.layerGroup([
     L.tileLayer(EOX + "s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg", { attribution: `${eoxAttr} | ${fire}`, maxZoom: 16, maxNativeZoom: 14, noWrap: true, zIndex: 1 }),
     L.tileLayer(EOX + "overlay_bright_3857/default/g/{z}/{y}/{x}.png", { attribution: "Labels © OpenStreetMap contributors, EOX", maxZoom: 16, maxNativeZoom: 13, noWrap: true, zIndex: 3 }),
-  ]).addTo(map);
+  ]);
   const street = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: `© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors | ${fire}`, maxZoom: 16, noWrap: true, zIndex: 1 });
   // grey maps: the street map's own tiles with the colour taken out (see .grey-dark / .grey-light)
   const grey = (cls) => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: street.options.attribution, maxZoom: 16, noWrap: true, zIndex: 1, className: cls });
   const bases = { "Satellite with labels": hybrid, "Grey map, dark": grey("grey-dark"), "Grey map, light": grey("grey-light"), "Street map": street };
-  if (bases[S.base] && bases[S.base] !== hybrid) { map.removeLayer(hybrid); bases[S.base].addTo(map); }
+  if (!bases[S.base]) S.base = "Grey map, dark";
+  bases[S.base].addTo(map);
+  map.createPane("photo").style.zIndex = 250;               // over the base map and its labels, under the area and dots
+  map.getPane("photo").style.pointerEvents = "none";
   L.control.layers(bases, null, { position: "topleft" }).addTo(map);
   map.on("baselayerchange", (e) => { S.base = e.name; save(); });
   dots = el("canvas", { id: "dots" });

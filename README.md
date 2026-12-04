@@ -17,8 +17,8 @@ account is needed to start.
 You need Python 3.11 or newer.
 
 ```
-git clone <this repository>
-cd hotspot-explorer
+git clone https://github.com/chrisdzi/GEO_Toolkit.git
+cd GEO_Toolkit
 python -m venv .venv
 .venv\Scripts\activate          (macOS/Linux: source .venv/bin/activate)
 pip install -e .

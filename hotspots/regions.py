@@ -51,6 +51,8 @@ class Area:
 
     @classmethod
     def from_geojson(cls, obj: dict) -> "Area":
+        if not isinstance(obj, dict):
+            raise AreaError("The area must be a polygon.")
         if obj.get("type") == "Feature":
             obj = obj["geometry"]
         if obj.get("type") not in ("Polygon", "MultiPolygon"):

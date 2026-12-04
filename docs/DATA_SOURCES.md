@@ -91,6 +91,51 @@ NASA GIBS (the service behind NASA Worldview); nothing is stored. Detail stops a
 250 m, so it blurs when you zoom far in. Images are from NOAA-20 (2024 on), S-NPP
 (2016 to 2023) and Terra (earlier). Today's image fills in as the day goes on.
 
+## Cloud when the satellites passed (works, no key) {#cloud}
+
+Tick **Cloud when the satellites passed** and a strip appears above the chart: for every
+day, the share of your area that was under cloud when the satellites went over. Bright
+is cloudy, dark is clear. An empty day under a bright strip means "could not see", not
+"no fire". Hover a bar, or step to a day, to read the numbers for the day pass and the
+night pass.
+
+- Source: the [Open-Meteo](https://open-meteo.com) historical weather archive (ERA5 and
+  newer weather models), hourly cloud cover, no key.
+- How: up to 9 points on a quarter-degree grid are sampled inside your area (one point
+  for a small area; fewer points for ranges of many years). At each, cloud cover is read
+  around 13:30 and 01:30 local solar time, when the VIIRS satellites pass. The value for
+  the area is the mean over the points.
+- **It is a weather-model estimate at 10 to 25 km detail, not the satellite's own cloud
+  mask.** NASA's fire files do not carry the cloud mask. Thin cloud a fire still shines
+  through counts as cloud; smoke does not count at all. Use the daily photo from space
+  to look at a particular day.
+- Kept in `cloud/<year>/<point>.parquet` in your data folder and not downloaded twice
+  (the current year is refreshed when 12 hours old).
+- Only the sample points' coordinates and the dates are sent to Open-Meteo, and only
+  when the box is ticked.
+
+## Compare a part of the area
+
+After loading detections, press **Draw a sub-area** and draw around one place inside
+your area. The tool cuts the rest of the area into square patches of the same size and
+compares, week by week (ranges up to 180 days) or month by month:
+
+- The measure is *active days*: days with at least one nominal- or high-confidence VIIRS
+  detection. One big fire filling many pixels counts once per day.
+- A period "stands out" when the sub-area is far above the typical patch. The bar is set
+  from the patches themselves so that a place burning just like its surroundings stands
+  out in some period only about 1 time in 20, however long the range.
+- The reading: **always hot** (stands out in 60% of periods or more: flares, steel works,
+  volcanoes), **seasonal** (the same months in two or more years), **a one-off event**
+  (one short run), **like its surroundings**, or no clear pattern. Ranges under six
+  periods only get a rank.
+- On the chart the sub-area is the yellow line; yellow marks along the top are the
+  periods it stood out.
+
+It is a description with its numbers shown, not a statistical test. Known weakness:
+there is no land mask, so patches over sea or bare ground are always quiet and make a
+sub-area on burnable land look busier than it is. Nothing is downloaded for this.
+
 ## Saved areas
 
 Name an area and press Save. Saved areas are kept in `areas.json` in your data folder,

@@ -58,6 +58,10 @@ const S = {
   area: null,            // [[lat, lng], ...] of the drawn polygon
   areaName: null,        // set when the area on the map is a saved one
   example: false,        // the built-in example is showing: read from the package, no download
+  sub: null,             // [[lat, lng], ...] of the sub-area inside the area
+  subResult: null,       // the reply of /api/compare for it
+  cloud: false,          // show the cloud strip
+  cloudData: null,       // {key, t0, days, day: [...], night: [...], cells}
   saved: [],             // [{name, points}] from the server
   data: null, frame: 0, trail: 1, speed: 8, playing: false,
   live: null, liveOn: false,   // the world's last 24 hours
@@ -70,7 +74,7 @@ const sat = (id) => S.meta.satellites.find((s) => s.id === id);
 
 function save() {
   try {
-    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, base: S.base, liveOn: S.liveOn, photo: S.photo, photoOpacity: S.photoOpacity }));
+    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, sub: S.sub, cloud: S.cloud, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, base: S.base, liveOn: S.liveOn, photo: S.photo, photoOpacity: S.photoOpacity }));
   } catch (e) { /* no storage */ }
 }
 function restore() {
@@ -78,7 +82,8 @@ function restore() {
     const o = JSON.parse(localStorage.getItem("hotspots-state") || "null");
     if (!o) return;
     if (Array.isArray(o.area) && o.area.length >= 3) { S.area = o.area; S.areaName = typeof o.areaName === "string" ? o.areaName : null; }
-    S.liveOn = o.liveOn === true; S.photo = o.photo === true;
+    S.liveOn = o.liveOn === true; S.photo = o.photo === true; S.cloud = o.cloud === true;
+    if (S.area && Array.isArray(o.sub) && o.sub.length >= 3) S.sub = o.sub;
     S.example = o.example === true && !!S.area && !!S.meta.example;
     if (Array.isArray(o.sats)) S.sats = new Set(o.sats.filter((s) => sat(s)));
     if (o.start && o.end && o.start <= o.end) { S.start = o.start; S.end = Math.min(o.end, toNum(S.meta.today)); }
@@ -176,31 +181,123 @@ function setArea(pts, name = null) {
   S.areaName = name;
   S.example = false;
   S.data = null;
+  S.sub = null; S.subResult = null; S.cloudData = null;
   $("#plan").hidden = true;
   showArea();
+  showSub();
   save();
   drawAll();
   setStatus(pts ? "Pick dates, then press Show detections" : "Draw an area to begin");
 }
 
-const draw = { active: false, pts: [], line: null, guide: null };
-function setDrawing(on) {
+const draw = { active: false, target: "area", pts: [], line: null, guide: null };
+function setDrawing(on, target = "area") {                 // target: "area" or "sub" (the sub-area)
   draw.active = on;
+  draw.target = target;
   draw.pts = [];
   draw.line.setLatLngs([]); draw.guide.setLatLngs([]);
+  const colour = on && target === "sub" ? css("--sub") : "#ffffff";
+  draw.line.setStyle({ color: colour }); draw.guide.setStyle({ color: colour });
   if (on) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
   map.getContainer().style.cursor = on ? "crosshair" : "";
-  $("#draw").textContent = on ? "Drawing: double-click to finish" : S.area ? "Redraw" : "Draw area";
-  $("#draw").setAttribute("aria-pressed", String(on));
+  const busy = "Drawing: double-click to finish";
+  $("#draw").textContent = on && target === "area" ? busy : S.area ? "Redraw" : "Draw area";
+  $("#draw").setAttribute("aria-pressed", String(on && target === "area"));
+  $("#draw-sub").textContent = on && target === "sub" ? busy : S.sub ? "Redraw sub-area" : "Draw a sub-area";
+  $("#draw-sub").setAttribute("aria-pressed", String(on && target === "sub"));
   if (on) setStatus("Click to add corners. Double-click, or click the first corner, to finish. Esc cancels.");
 }
 function finishDrawing() {
-  const pts = draw.pts.map((p) => [+p.lat.toFixed(5), +p.lng.toFixed(5)]);
+  const pts = draw.pts.map((p) => [+p.lat.toFixed(5), +p.lng.toFixed(5)]), target = draw.target;
   setDrawing(false);
   if (pts.length < 3) return setStatus("An area needs at least three corners");
   if (pts.some((p) => p[1] < -180 || p[1] > 180)) return setStatus("Draw the area on one side of the date line (180°)", "error");
-  setArea(pts);
+  if (target === "sub") setSub(pts); else setArea(pts);
 }
+
+// ---------- the sub-area ----------
+let subLayer = null;
+const ring = (pts) => ({ type: "Polygon", coordinates: [[...pts, pts[0]].map(([lat, lng]) => [lng, lat])] });
+function showSub() {
+  if (subLayer) { map.removeLayer(subLayer); subLayer = null; }
+  if (S.sub) subLayer = L.polygon(S.sub, { color: css("--sub"), weight: 1.8, dashArray: "5 4", fillOpacity: 0, interactive: false }).addTo(map);
+  const ready = !!(S.data && S.data.days);
+  $("#draw-sub").disabled = !ready && !S.sub;
+  if (!draw.active) $("#draw-sub").textContent = S.sub ? "Redraw sub-area" : "Draw a sub-area";
+  $("#clear-sub").hidden = !S.sub;
+  $("#sub-hint").hidden = ready || !!S.sub;
+  const box = $("#sub-result"), r = S.subResult;
+  box.hidden = !r;
+  if (!r) return;
+  if (r.error) return box.replaceChildren(el("b", { text: "Could not compare" }), el("p", { text: r.error }));
+  box.replaceChildren(el("b", { text: r.headline }), el("p", { text: r.detail }),
+    el("p", { class: "muted", text: `${num(r.sub_km2)} km² against ${num(r.patches)} patches of about ${r.patch_km} km across. ${r.caveats.join(" ")}` }),
+    r.periods && r.periods.length ? el("p", { class: "muted", text: `On the chart: the yellow line is the sub-area; yellow marks on top are the ${r.period}s it stood out.` }) : null);
+}
+function setSub(pts) {
+  S.sub = pts;
+  S.subResult = null;
+  save();
+  showSub();
+  drawAll();
+  if (pts) runCompare();
+}
+let compareTurn = 0;
+async function runCompare() {
+  if (!S.sub || !S.area || !S.data) return;
+  const turn = ++compareTurn;
+  $("#sub-result").hidden = false;
+  $("#sub-result").replaceChildren(el("p", { text: "Comparing with the surroundings" }));
+  let r;
+  try { r = await (await api("/api/compare", { ...request(), sub: ring(S.sub) })).json(); } catch (e) { r = { error: e.message }; }
+  if (turn !== compareTurn) return;
+  S.subResult = r;
+  showSub();
+  drawAll();
+}
+
+// ---------- cloud ----------
+const cloudKey = () => JSON.stringify([S.area, S.start, S.end]);
+let cloudTurn = 0;
+async function loadCloud() {
+  if (!S.cloud || !S.area || !S.data || !S.data.days) return;
+  if (S.cloudData && S.cloudData.key === cloudKey()) return drawAll();
+  const turn = ++cloudTurn, key = cloudKey(), note = $("#cloud-info");
+  note.textContent = "Getting cloud for this area. The first time takes up to a minute for long ranges.";
+  try {
+    const r = await (await api("/api/cloud", request())).json();
+    if (turn !== cloudTurn) return;
+    S.cloudData = { ...r, key, t0: toNum(r.start) };
+    note.textContent = `Estimated at ${r.cells} point${r.cells === 1 ? "" : "s"} in the area from a weather model (Open-Meteo). Bright = cloudy.`;
+  } catch (e) {
+    if (turn !== cloudTurn) return;
+    S.cloudData = null;
+    note.textContent = e.message;
+  }
+  drawAll();
+}
+function setCloud(on) {
+  S.cloud = on;
+  save();
+  if (!on) { $("#cloud-info").textContent = ""; return drawAll(); }
+  loadCloud();
+}
+const pct = (v) => (v == null ? "unknown" : Math.round(v * 100) + "%");
+function cloudBins(d) {                                     // per chart bin: mean share at the day and night pass
+  const c = S.cloud ? S.cloudData : null;
+  if (!c || c.t0 !== d.t0 || c.days !== d.days) return null;
+  const out = [];
+  for (let b = 0; b < d.bins; b++) {
+    let sd = 0, nd = 0, sn = 0, nn = 0;
+    for (let i = b * d.bin; i < Math.min(d.days, (b + 1) * d.bin); i++) {
+      if (c.day[i] != null) { sd += c.day[i]; nd++; }
+      if (c.night[i] != null) { sn += c.night[i]; nn++; }
+    }
+    out.push({ day: nd ? sd / nd : null, night: nn ? sn / nn : null });
+  }
+  return out;
+}
+
 function wireDrawing() {
   draw.line = L.polyline([], { color: "#ffffff", weight: 1.6, interactive: false }).addTo(map);
   draw.guide = L.polyline([], { color: "#ffffff", weight: 1, opacity: 0.6, dashArray: "4 4", interactive: false }).addTo(map);
@@ -220,8 +317,10 @@ function wireDrawing() {
     if (draw.pts.length >= 2) guide.push(draw.pts[0]);
     draw.guide.setLatLngs(guide);
   });
-  $("#draw").addEventListener("click", () => setDrawing(!draw.active));
+  $("#draw").addEventListener("click", () => setDrawing(!(draw.active && draw.target === "area"), "area"));
   $("#clear-area").addEventListener("click", () => { setDrawing(false); setArea(null); });
+  $("#draw-sub").addEventListener("click", () => setDrawing(!(draw.active && draw.target === "sub"), "sub"));
+  $("#clear-sub").addEventListener("click", () => { setDrawing(false); setSub(null); });
   $("#save-area").addEventListener("click", saveArea);
   $("#area-name").addEventListener("keydown", (e) => { if (e.key === "Enter") saveArea(); });
   $("#delete-saved").addEventListener("click", deleteSaved);
@@ -312,8 +411,12 @@ async function loadPoints() {
     const d = unpack(await res.arrayBuffer());
     S.data = d;
     S.frame = keepDay != null && keepDay >= d.t0 && keepDay < d.t0 + d.days ? keepDay - d.t0 : busiestRecent(d);
+    S.subResult = null;
     describe();
+    showSub();
     drawAll();
+    loadCloud();
+    runCompare();
   } catch (e) {
     if (e.name !== "AbortError") setStatus("Could not load detections: " + e.message, "error");
   }
@@ -454,8 +557,10 @@ function drawAll() {
   syncPhoto();
   const d = S.data, ok = d && d.days;
   $("#day").disabled = !ok;
-  if (!ok) { $("#clock").textContent = ""; return; }
+  if (!ok) { $("#clock").textContent = ""; $("#cloud-now").textContent = ""; return; }
   const [lo, hi] = windowFrames();
+  const c = S.cloud && S.cloudData && S.cloudData.t0 === d.t0 && lo === hi ? S.cloudData : null;
+  $("#cloud-now").textContent = c ? `cloud over the area: ${pct(c.day[hi])} at the day pass, ${pct(c.night[hi])} at night` : "";
   $("#clock").textContent = lo === hi ? nice(d.t0 + hi) : `${nice(d.t0 + lo)} – ${nice(d.t0 + hi)}`;
   $("#day").value = toIso(d.t0 + S.frame);
 }
@@ -563,7 +668,7 @@ function detectionTip(d, i) {
 function drawBars(canvas, o) {
   const [g, W, H] = sizeCanvas(canvas);
   g.clearRect(0, 0, W, H);
-  const padL = 40, padR = 6, padT = 6, padB = 16;
+  const padL = 40, padR = 6, padT = o.cloud ? 19 : 6, padB = 16;
   const n = o.series[o.sats[0]] ? o.series[o.sats[0]].length : 0;
   const pw = W - padL - padR, ph = H - padT - padB;
   canvas._geom = { padL, pw, n };
@@ -579,6 +684,17 @@ function drawBars(canvas, o) {
     const y = padT + ph * (1 - v / max);
     g.beginPath(); g.moveTo(padL, y + 0.5); g.lineTo(W - padR, y + 0.5); g.stroke();
     g.fillText(v >= 1e4 ? (v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : Math.round(v / 1e3) + "k") : num(v), padL - 6, y);
+  }
+  if (o.cloud) {                                            // share of the area under cloud at pass times: bright = cloudy
+    g.fillStyle = css("--muted"); g.textAlign = "right"; g.textBaseline = "middle";
+    g.fillText("cloud", padL - 6, 7);
+    for (let i = 0; i < n; i++) {
+      const c = o.cloud[i], v = c.day != null && c.night != null ? (c.day + c.night) / 2 : c.day != null ? c.day : c.night;
+      if (v == null) continue;
+      const shade = Math.round(38 + 202 * v);
+      g.fillStyle = `rgb(${shade},${shade},${shade})`;
+      g.fillRect(padL + i * bw, 2, Math.max(1, bw - (bw >= 4 ? 1 : 0)), 10);
+    }
   }
   for (const [a, b] of o.nodata || []) {                    // days with nothing downloaded: hatched, not zero
     g.fillStyle = hatch(g);
@@ -599,6 +715,19 @@ function drawBars(canvas, o) {
       g.fillRect(padL + i * bw, y - h, Math.max(1, bw - gap), h);
       y -= h;
     }
+  }
+  if (o.sub) {                                              // the sub-area: a line over the bars, marks where it stood out
+    g.strokeStyle = css("--sub"); g.lineWidth = 1.5;
+    g.beginPath();
+    for (let i = 0; i < n; i++) {
+      const y = padT + ph * (1 - Math.min(1, o.sub[i] / max));
+      if (i === 0) g.moveTo(padL, y); else g.lineTo(padL + i * bw, y);
+      g.lineTo(padL + (i + 1) * bw, y);
+    }
+    g.stroke();
+    g.fillStyle = css("--sub");
+    for (const [a, b] of o.stood || []) g.fillRect(padL + a * bw, padT, Math.max(2, (b - a + 1) * bw), 3);
+    g.lineWidth = 1;
   }
   g.save();                                                 // a satellite starting or ending changes the counts
   g.setLineDash([3, 3]); g.strokeStyle = css("--mark"); g.fillStyle = css("--mark"); g.font = "10.5px system-ui, sans-serif";
@@ -648,6 +777,8 @@ function barTip(o, i, e) {
     if (flying < o.members[gp].length) html += `<div class="trow part dim"><span>${flying} of the ${o.members[gp].length} ticked satellites flying</span><span></span></div>`;
   }
   if (o.sats.length > 1) html += `<div class="trow"><span></span><span>All</span><span>${total.toLocaleString("en-US")}</span></div>`;
+  if (o.sub) html += `<div class="trow"><span class="swatch" style="background:${css("--sub")}"></span><span>Sub-area</span><span>${o.sub[i].toLocaleString("en-US")}</span></div>`;
+  if (o.cloud) html += `<div class="trow"><span>Cloud over the area: ${pct(o.cloud[i].day)} at the day pass, ${pct(o.cloud[i].night)} at night</span><span></span></div>`;
   html += (o.nodata || []).some(([a, b]) => i >= a && i <= b)
     ? `<span class="dim">Nothing downloaded for these days: no data, not zero</span>`
     : `<span class="dim">Nominal and high confidence only</span>`;
@@ -665,7 +796,19 @@ function timelineOpts() {
     }
   }
   marks.sort((a, b) => a.day - b.day);
+  let sub = null, stood = null;
+  const r = S.sub ? S.subResult : null;
+  if (r && r.daily && r.daily.length === d.days) {
+    sub = new Array(d.bins).fill(0);
+    r.daily.forEach((v, i) => { sub[Math.floor(i / d.bin)] += v; });
+    stood = (r.periods || []).map((p, j) => {
+      if (!p.stands_out) return null;
+      const a = toNum(p.start) - d.t0, b = j + 1 < r.periods.length ? toNum(r.periods[j + 1].start) - d.t0 - 1 : d.days - 1;
+      return [Math.floor(Math.max(0, a) / d.bin), Math.floor(b / d.bin)];
+    }).filter(Boolean);
+  }
   return { series: d.grouped, raw: d.binned, sats: d.groups, members, color, marks, t0: d.t0, step: d.bin, last, nodata,
+    cloud: cloudBins(d), sub, stood,
     cursor: [Math.floor(lo / d.bin), Math.floor(hi / d.bin)] };
 }
 function drawTimeline() {
@@ -750,6 +893,9 @@ function buildSources() {
       card(by("firms_key"), ["Optional. With a key the newest days download in seconds and can reach back 30 days instead of 7. Get one at ",
         link("https://firms.modaps.eosdis.nasa.gov/api/map_key/", "firms.modaps.eosdis.nasa.gov"), ", then put it in a file named .env in the data folder as FIRMS_MAP_KEY=your key."]),
       card(by("local_archive"), "For people who already hold a bulk copy of FIRMS: point settings.toml in the data folder at it and those years are read in place.")),
+    el("h3", { text: "Cloud" }),
+    el("div", { class: "cards" },
+      card(by("cloud"), "Tick \"Cloud when the satellites passed\" on the map. Hourly cloud cover comes from the Open-Meteo weather archive for up to 9 points in your area, read at the hours the satellites pass (about 13:30 and 01:30 local time), and is kept on this computer. It is a weather-model estimate, not the satellite's own cloud mask. Only the points' coordinates and the dates are sent to Open-Meteo.")),
     el("h3", { text: "Imagery" }),
     el("div", { class: "cards" },
       card(by("gibs"), "Tick \"Photo from space for the selected day\" on the map. Images come from NASA GIBS: NOAA-20 from 2024, S-NPP for 2016 to 2023, Terra before that. Today's image fills in during the day.")),
@@ -757,7 +903,7 @@ function buildSources() {
     el("p", { text: "These are planned. They are listed so you can see where the tool is going; nothing here works yet." }),
     el("div", { class: "cards" }, S.meta.sources.filter((s) => s.status === "planned").map((s) => card(s))),
     el("h3", { text: "Credits" }),
-    el("p", {}, "Fire data: NASA FIRMS / LANCE, republished by the Portolan project. Daily images: NASA GIBS. Map: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data), free for non-commercial use; street map © OpenStreetMap contributors. Full terms are in ATTRIBUTION.md."));
+    el("p", {}, "Fire data: NASA FIRMS / LANCE, republished by the Portolan project. Daily images: NASA GIBS. Cloud: Open-Meteo (CC BY 4.0). Map: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data), free for non-commercial use; street map © OpenStreetMap contributors. Full terms are in ATTRIBUTION.md."));
 }
 function syncInputs() {
   $("#start").value = toIso(S.start);
@@ -785,6 +931,8 @@ function wire() {
   $("#go").addEventListener("click", go);
   if (S.meta.example) $("#example").textContent = "try the example: " + S.meta.example.name;
   $("#example").addEventListener("click", (e) => { e.preventDefault(); showExample(); });
+  $("#cloud").checked = S.cloud;
+  $("#cloud").addEventListener("change", (e) => setCloud(e.target.checked));
   $("#live").checked = S.liveOn;
   $("#live").addEventListener("change", (e) => setLive(e.target.checked));
   $("#photo").checked = S.photo;
@@ -919,6 +1067,7 @@ async function start() {
   wireDrawing();
   wire();
   showArea();
+  showSub();
   if (S.area) setStatus("Pick dates, then press Show detections");
   if (S.example) { $("#area-info").textContent = S.meta.example.note; loadPoints(); }
   requestAnimationFrame(() => { map.invalidateSize(); fitFirst(); drawAll(); });

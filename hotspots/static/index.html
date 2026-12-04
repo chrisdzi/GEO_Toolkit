@@ -42,6 +42,7 @@
           <select id="speed"><option value="3">slow</option><option value="8" selected>normal</option><option value="20">fast</option></select>
         </label>
         <span class="grow"></span>
+        <span id="cloud-now" class="muted small"></span>
         <span id="clock"></span>
       </div>
       <canvas id="timeline" aria-label="Detections per day in the area; click to pick a day"></canvas>
@@ -85,7 +86,20 @@
     </section>
 
     <section>
-      <h2>Also on the map</h2>
+      <h2>4 · Compare a part of it <span class="info" data-tip="Draw a smaller shape inside your area, around one place. The tool compares it with the rest of the area, cut into patches of the same size, and says whether the place is hot all the time, in season, or once.">i</span></h2>
+      <div class="row">
+        <button id="draw-sub" aria-pressed="false" disabled>Draw a sub-area</button>
+        <button id="clear-sub" hidden>Remove</button>
+      </div>
+      <p id="sub-hint" class="small muted gap-top">Load detections first, then draw around one place inside the area.</p>
+      <div id="sub-result" class="small" hidden></div>
+    </section>
+
+    <section>
+      <h2>Also show</h2>
+      <label class="check" data-tip="Adds a strip above the chart: how much of your area was under cloud when the satellites passed, each day. Bright means cloudy, so an empty day under a bright strip is &quot;could not see&quot;, not &quot;no fire&quot;.<br>Estimated from a weather model (Open-Meteo), about 10-25 km detail. It is not the satellite's own cloud mask.">
+        <input type="checkbox" id="cloud"><span class="name">Cloud when the satellites passed</span></label>
+      <p id="cloud-info" class="small muted note"></p>
       <label class="check" data-tip="Every detection in the world from the last 24 hours, straight from NASA (about 8 MB, refreshed hourly). Works without drawing an area. Uses the satellites ticked above.">
         <input type="checkbox" id="live"><span class="name">Last 24 hours, whole world</span></label>
       <p id="live-info" class="small muted note"></p>
@@ -112,7 +126,7 @@
     <li><b>It is a pixel, not a point.</b> VIIRS pixels are about 375 m across and MODIS pixels about 1 km, and both are larger near the edge of the satellite's view. The dot is the middle of the pixel; the heat can be anywhere inside it.</li>
     <li><b>One fire makes many dots.</b> A large fire fills several pixels, and each satellite that passes records it again.</li>
     <li><b>Satellites pass at fixed times.</b> At most places each one passes about twice a day, near 01:30 and 13:30 local time (several times a day near the poles). A fire that starts and ends between passes is never seen.</li>
-    <li><b>No dot does not mean no fire.</b> Cloud and thick smoke hide the ground. Small or cool fires fall below what the sensor can detect.</li>
+    <li><b>No dot does not mean no fire.</b> Cloud and thick smoke hide the ground. Tick "Cloud when the satellites passed" to see, above the chart, how much of your area was covered each day. Small or cool fires fall below what the sensor can detect.</li>
     <li><b>Some places are always hot.</b> Gas flares, steel works, cement kilns and volcanoes show up again and again. A dot there on a given day proves little by itself.</li>
     <li><b>Confidence.</b> Faint dots are "low confidence": by day these are often sunlight glinting off water, roofs or solar panels. They are drawn but left out of the chart.</li>
     <li><b>Strength (MW)</b> is the heat the pixel was radiating. It is a rough guide to intensity, not to area.</li>

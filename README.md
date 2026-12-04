@@ -10,9 +10,10 @@ downloaded once, kept on your computer, and never downloaded twice.
 It runs on your own machine (Windows, macOS or Linux) and opens in your browser. No
 account is needed to start.
 
-> **Status: version 0.1, the first release.** The map, area drawing and saved areas,
-> downloading (history and the newest days), the day view, tooltips, the chart, the
-> last-24-hours world view and the daily photo from space work.
+> **Status: version 0.1, plus the first parts of 0.2.** The map, area drawing and saved
+> areas, downloading (history and the newest days), the day view, tooltips, the chart,
+> the last-24-hours world view and the daily photo from space work. New: a cloud strip
+> above the chart, and comparing a part of the area with its surroundings.
 > See [What is planned](#what-is-planned).
 
 ## Start
@@ -53,6 +54,7 @@ already fetched works offline (the background map still needs a connection).
 | Fire detections, 2000 to a few days ago | The [Portolan mirror](https://github.com/portolan-mirrors/firms-catalog) of NASA's FIRMS archive on Source Cooperative | No |
 | The most recent days, and the last 24 hours | NASA FIRMS directly (provisional data) | No; a free key makes it quicker |
 | Daily photo from space | NASA GIBS, streamed | No |
+| Cloud when the satellites passed (optional) | [Open-Meteo](https://open-meteo.com) weather archive: a model estimate, not the satellite's cloud mask | No |
 | Background map | Sentinel-2 cloudless by EOX; OpenStreetMap | No |
 
 Details, including how to get the free NASA key and how to reuse a bulk copy of FIRMS
@@ -68,7 +70,8 @@ Every dot is one **hot pixel** that a satellite flagged as it passed over.
 
 - It is a pixel (375 m for VIIRS, 1 km for MODIS), not a point, and not a whole fire.
 - Satellites pass about twice a day. A fire between passes is not seen.
-- Cloud hides fires. **No dot does not mean no fire.**
+- Cloud hides fires. **No dot does not mean no fire.** Tick "Cloud when the satellites
+  passed" to see how much of your area was covered each day.
 - Gas flares, steel works and volcanoes are hot every day. A dot there proves little.
 - Faint dots are low-confidence detections, often sun glint. They are left out of the chart.
 - The newest months are provisional ("near real time") and are replaced by NASA's final
@@ -94,8 +97,7 @@ df = store.detections(Area.from_bbox(36, 47, 38, 49), "2024-01-01", "2024-12-31"
 ## What is planned
 
 - Activity compared with what is typical for the time of year.
-- Cloud on the days you look at, so empty days can be told from hidden ones.
-- A sub-area compared with its surroundings: always hot, seasonal, or a one-off event.
+- Places that repeat (fixed sources), shown on the map.
 - Export (CSV, GeoJSON), place search.
 - Later: other satellites (ECOSTRESS, Sentinel-2 by date, Sentinel-1 radar).
 

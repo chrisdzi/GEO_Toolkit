@@ -31,6 +31,14 @@ July 2023 Rhodes wildfire) is NASA FIRMS data and carries the same acknowledgeme
 downloaded. It republishes NASA's archive as GeoParquet, data released as CC0. It is a
 volunteer project; please do not hammer it.
 
+## Cloud
+
+**Open-Meteo** historical weather API (https://open-meteo.com), used for the optional
+cloud strip. Weather data by Open-Meteo.com, licensed CC BY 4.0; it draws on Copernicus
+ERA5 reanalysis (Hersbach et al., 2023, Copernicus Climate Change Service). The free
+service is **for non-commercial use** and has daily request limits; commercial use needs
+an Open-Meteo subscription.
+
 ## Map
 
 | Layer | Provider | Terms |

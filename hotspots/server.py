@@ -7,6 +7,8 @@
   POST /api/cancel    stops it
   POST /api/points    {geometry, start, end, satellites} -> the area's detections (binary)
   GET  /api/last24    the whole world's detections of the last 24 hours (binary)
+  POST /api/cloud     {geometry, start, end} -> share of the area under cloud at pass times, per day
+  POST /api/compare   {geometry, sub, start, end, satellites} -> the sub-area against its surroundings
   GET  /api/areas     saved areas;  POST /api/areas {name, points};  POST /api/areas/delete {name}
 
 It listens on 127.0.0.1 only. Requests whose Host is not this server, and POSTs that come
@@ -27,8 +29,9 @@ from urllib.parse import urlparse
 import numpy as np
 import pandas as pd
 
-from . import __version__, areas, config, jobs, sources, store
+from . import __version__, analysis, areas, config, jobs, sources, store
 from .regions import Area, AreaError
+from .sources import cloud as cloud_source
 from .sources import recent
 
 STATIC = Path(__file__).parent / "static"
@@ -147,6 +150,32 @@ def points(body: dict) -> bytes:
         if a <= b:
             head["no_data"].append([(a - start).days, (b - start).days])
     return _pack_points(df, start, days, sats, head)
+
+
+def cloud(body: dict) -> dict:
+    """Share of the area under cloud around the day and night passes, one value per day
+    (None where unknown). Downloads what is missing first, which can take a while."""
+    area, start, end = _request(body)
+    try:
+        df = cloud_source.daily(area, start, end)
+    except cloud_source.CloudError as e:
+        raise BadRequest(str(e)) from None
+
+    def column(name):
+        return [None if pd.isna(v) else round(float(v), 3) for v in df[name]]
+    return {"start": start.date().isoformat(), "days": len(df), "cells": int(df["cells"].iloc[0]) if len(df) else 0,
+            "day": column("cloud_day"), "night": column("cloud_night")}
+
+
+def compare(body: dict) -> dict:
+    area, start, end = _request(body)
+    sats = [s for s in SAT_ORDER if s in set(body.get("satellites") or [])]
+    try:
+        sub = Area.from_geojson(body.get("sub"))
+        df = store.example(area, start, end, satellites=sats, min_conf="n") if body.get("example") is True else None
+        return analysis.compare(area, sub, start, end, satellites=sats, df=df)
+    except AreaError as e:
+        raise BadRequest(str(e)) from None
 
 
 def last24() -> bytes:
@@ -273,6 +302,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(saved_areas(body))
             elif path == "/api/areas/delete":
                 self._json(saved_areas(body, remove=True))
+            elif path == "/api/cloud":
+                self._json(cloud(body))
+            elif path == "/api/compare":
+                self._json(compare(body))
             elif path == "/api/points":
                 self._send(200, points(body), "application/octet-stream")
             else:

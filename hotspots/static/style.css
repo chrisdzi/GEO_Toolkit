@@ -1,7 +1,7 @@
 :root {
   --page: #0d0d0d; --surface: #1a1a19; --raised: #242422; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
   --grid: #2c2c2a; --axis: #383835; --border: rgba(255, 255, 255, 0.10); --accent: #3987e5;
-  --viirs: #f03b20; --viirs-line: #f03b20; --modis: #fcae91; --modis-line: #8f1218; --mark: #a9a79f;
+  --viirs: #f03b20; --viirs-line: #f03b20; --modis: #fcae91; --modis-line: #8f1218; --mark: #a9a79f; --sub: #ffd84d;
   --good: #0ca30c; --warn: #fab219; --bad: #e66767;
   color-scheme: dark;
 }
@@ -54,6 +54,12 @@ button[aria-pressed="true"] { border-color: var(--warn); color: var(--warn); }
 input.bad { border-color: var(--bad) !important; }
 #area-info { margin: 8px 0 0; }
 .gap-top { margin-top: 8px; }
+#sub-hint { margin-bottom: 0; }
+#sub-result { margin-top: 10px; padding: 9px 10px; background: var(--raised); border-radius: 6px; border-left: 3px solid var(--sub); }
+#sub-result b { display: block; font-size: 13px; margin-bottom: 4px; }
+#sub-result p { margin: 4px 0 0; color: var(--ink-2); }
+#sub-result p.muted { color: var(--muted); }
+#cloud-now { white-space: nowrap; }
 #example-row { margin: 6px 0 0; color: var(--muted); }
 #side input[type="text"], #saved { flex: 1; }
 .note { margin: 0 0 6px 21px; }

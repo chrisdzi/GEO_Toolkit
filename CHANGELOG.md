@@ -2,6 +2,23 @@
 
 Newest first. What changed and why, in plain words.
 
+## 2026-12-04 — cloud strip and sub-area comparison (first parts of V2)
+
+- **Cloud when the satellites passed** (tick box under "Also show"): a strip above the
+  chart shows, per day, the share of the area under cloud at the day and night passes
+  (bright = cloudy); the numbers are in the bar tooltip and beside the selected day.
+  Why: an empty day can mean "no fire" or "could not see", and FIRMS files do not say
+  which. Source: Open-Meteo's weather archive, sampled at up to 9 points in the area and
+  kept in `cloud/` in the data folder. It is a weather-model estimate, not the
+  satellite's own cloud mask; the page and docs say so. New: `hotspots/sources/cloud.py`,
+  `POST /api/cloud`.
+- **Compare a part of it** (section 4): draw a sub-area; it is compared with same-size
+  patches of the rest of the area and read as always hot, seasonal, a one-off event,
+  like its surroundings, or no clear pattern, with the numbers. The sub-area is a yellow
+  line on the chart, with marks where it stood out. New: `hotspots/analysis.py`,
+  `POST /api/compare`. No land mask yet (said in the result).
+- Tests: `tests/test_v2.py` (11 tests, no network).
+
 ## 2026-12-04 — version 0.1.0 (V1)
 
 - The photo from space is now a true overlay: it sits in its own layer above whichever

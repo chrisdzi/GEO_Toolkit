@@ -7,8 +7,10 @@ downloaded once, kept on your computer, and never downloaded twice.
 It runs on your own machine (Windows, macOS or Linux) and opens in your browser. No
 account is needed to start.
 
-> **Status: early development (0.1).** The map, area drawing, downloading, day view,
-> tooltips and the chart work. See [What is planned](#what-is-planned).
+> **Status: early development (0.1).** The map, area drawing and saved areas,
+> downloading (history and the newest days), the day view, tooltips, the chart, the
+> last-24-hours world view and the daily photo from space work.
+> See [What is planned](#what-is-planned).
 
 ## Start
 
@@ -32,6 +34,10 @@ Your browser opens at `http://127.0.0.1:8780`. Then:
 4. Click the chart, use the arrow keys or press Play to move through the days. Hover a
    dot for its details.
 
+Also on the map, without drawing anything: **Last 24 hours, whole world**, and **Photo
+from space for the selected day** (NASA's daily image, so you can see cloud and smoke).
+Name an area and press **Save** to keep it for next time.
+
 The first download needs an internet connection; after that, everything you have
 already fetched works offline (the background map still needs a connection).
 
@@ -40,7 +46,8 @@ already fetched works offline (the background map still needs a connection).
 | What | From | Key needed |
 |---|---|---|
 | Fire detections, 2000 to a few days ago | The [Portolan mirror](https://github.com/portolan-mirrors/firms-catalog) of NASA's FIRMS archive on Source Cooperative | No |
-| The most recent days | NASA FIRMS directly (planned for the next version) | Free key |
+| The most recent days, and the last 24 hours | NASA FIRMS directly (provisional data) | No; a free key makes it quicker |
+| Daily photo from space | NASA GIBS, streamed | No |
 | Background map | Sentinel-2 cloudless by EOX; OpenStreetMap | No |
 
 Details, including how to get the free NASA key and how to reuse a bulk copy of FIRMS
@@ -84,7 +91,7 @@ df = store.detections(Area.from_bbox(36, 47, 38, 49), "2024-01-01", "2024-12-31"
 - Activity compared with what is typical for the time of year.
 - Cloud on the days you look at, so empty days can be told from hidden ones.
 - A sub-area compared with its surroundings: always hot, seasonal, or a one-off event.
-- The newest days straight from NASA, the last-24-hours world view, saved areas, export.
+- Export (CSV, GeoJSON), place search, an example area that opens offline.
 - Later: other satellites (ECOSTRESS, Sentinel-2 by date, Sentinel-1 radar).
 
 ## Tests

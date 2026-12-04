@@ -6,6 +6,8 @@
   GET  /api/job       progress of the download job
   POST /api/cancel    stops it
   POST /api/points    {geometry, start, end, satellites} -> the area's detections (binary)
+  GET  /api/last24    the whole world's detections of the last 24 hours (binary)
+  GET  /api/areas     saved areas;  POST /api/areas {name, points};  POST /api/areas/delete {name}
 
 It listens on 127.0.0.1 only. Requests whose Host is not this server, and POSTs that come
 from another web page, are refused, so no site you visit can drive it. The FIRMS key is
@@ -25,8 +27,9 @@ from urllib.parse import urlparse
 import numpy as np
 import pandas as pd
 
-from . import __version__, config, jobs, sources, store
+from . import __version__, areas, config, jobs, sources, store
 from .regions import Area, AreaError
+from .sources import recent
 
 STATIC = Path(__file__).parent / "static"
 MAX_BODY = 2_000_000            # bytes; a polygon is a few kilobytes
@@ -69,6 +72,19 @@ def meta() -> dict:
             "max_points": MAX_POINTS}
 
 
+def saved_areas(body: dict | None = None, remove: bool = False) -> dict:
+    try:
+        if body is None:
+            items = areas.load()
+        elif remove:
+            items = areas.delete(body.get("name"))
+        else:
+            items = areas.save(body.get("name"), body.get("points"))
+    except ValueError as e:
+        raise BadRequest(str(e)) from None
+    return {"areas": items}
+
+
 def _request(body: dict) -> tuple[Area, pd.Timestamp, pd.Timestamp]:
     try:
         area = Area.from_geojson(body["geometry"])
@@ -108,7 +124,34 @@ def points(body: dict) -> bytes:
     if days > 60000:
         raise BadRequest("The date range is too long.")
     df = store.detections(area, start, end, satellites=sats, min_conf="l")
-    head = {"start": start.date().isoformat(), "days": days, "satellites": sats, "total": int(len(df))}
+    head = {"no_data": [], "data_to": None}
+    cov = store.coverage(area)
+    last = start + pd.Timedelta(days=days - 1)
+    spans = [cov["gap"]] if cov["gap"] else []
+    if cov["to"] is not None:
+        head["data_to"] = cov["to"].isoformat(timespec="minutes")
+        spans.append((cov["to"].normalize() + pd.Timedelta(days=1), last))
+    for a, b in spans:                       # days with nothing downloaded, as day numbers
+        a, b = max(a, start), min(b, last)
+        if a <= b:
+            head["no_data"].append([(a - start).days, (b - start).days])
+    return _pack_points(df, start, days, sats, head)
+
+
+def last24() -> bytes:
+    """The world's detections of the last 24 hours, from NASA's keyless file."""
+    try:
+        path = recent.world("24h")
+    except recent.RecentError as e:
+        raise BadRequest(f"The last 24 hours could not be downloaded. {e}") from None
+    df = store.with_local_day(pd.read_parquet(path))
+    start = df["day"].min() if len(df) else pd.Timestamp(dt.datetime.now(dt.timezone.utc).date())
+    days = int((df["day"].max() - start).days) + 1 if len(df) else 1
+    return _pack_points(df, start, days, SAT_ORDER, {"fetched": store.read_meta(path).get("fetched")})
+
+
+def _pack_points(df: pd.DataFrame, start: pd.Timestamp, days: int, sats: list[str], head: dict) -> bytes:
+    head = dict(head, start=start.date().isoformat(), days=days, satellites=sats, total=int(len(df)))
     if len(df) > MAX_POINTS:
         head.update(mode="too_big")
         return pack(head, {})
@@ -182,6 +225,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(meta())
             elif path == "/api/job":
                 self._json(jobs.status())
+            elif path == "/api/areas":
+                self._json(saved_areas())
+            elif path == "/api/last24":
+                self._send(200, last24(), "application/octet-stream")
             elif path.startswith("/api/"):
                 self._json({"error": "no such endpoint"}, 404)
             else:
@@ -211,6 +258,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(fetch(body))
             elif path == "/api/cancel":
                 self._json(jobs.cancel())
+            elif path == "/api/areas":
+                self._json(saved_areas(body))
+            elif path == "/api/areas/delete":
+                self._json(saved_areas(body, remove=True))
             elif path == "/api/points":
                 self._send(200, points(body), "application/octet-stream")
             else:

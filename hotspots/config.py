@@ -4,6 +4,8 @@ The data folder is, in order: `--data` on the command line, the HOTSPOTS_DATA en
 variable, else `hotspot-data` in the user's home folder. Inside it:
 
     tiles/<source>/<year>/<tile>.parquet    downloaded detections (permanent)
+    recent/world_<24h|7d>.parquet           NASA's newest world files (replaced when stale)
+    areas.json                              saved areas
     settings.toml                           optional, never created by the tool
     .env                                    optional, holds FIRMS_MAP_KEY
 

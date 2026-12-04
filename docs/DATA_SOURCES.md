@@ -31,10 +31,31 @@ are "near real time": provisional positions and no fire-type flag. The tool re-d
 squares that still hold provisional data once they are a month old, and final rows
 replace provisional ones.
 
+## The newest days and the last 24 hours (works, no key) {#recent}
+
+The mirror can be a week behind. For a date range that ends in the last 45 days the tool
+also fetches the days after the mirror's last one straight from NASA, as near-real-time
+(provisional) data. It refreshes them when they are more than 3 hours old.
+
+- **Without a key** it downloads NASA's world files of the last 7 days (three files,
+  about 55 MB together, kept as one 14 MB file in `recent/` in your data folder and
+  shared by every area). If the mirror is more than 7 days behind, the days in between
+  cannot be fetched this way. The chart hatches them as "no data"; they are not zero.
+- **With a key** it asks NASA for your 5-degree squares only: a few seconds, and up to
+  30 days back, so there is no hole.
+
+A detection held by both the mirror and the newest-days file is counted once.
+
+**Last 24 hours, whole world** (the tick box on the map) reads NASA's keyless 24-hour
+world files (about 8 MB, refreshed hourly). It needs no area and no key.
+
+Addresses: `https://firms.modaps.eosdis.nasa.gov/data/active_fire/<sensor>/csv/<name>_Global_<24h|7d>.csv`
+and, with a key, `https://firms.modaps.eosdis.nasa.gov/api/area/csv/<key>/<source>/<west,south,east,north>/<days>/<date>`.
+
 ## A NASA FIRMS key (optional, free) {#firms-key}
 
-Needed only to fetch the very newest days straight from NASA (planned for the next
-version).
+Not required. It makes the newest days quicker to fetch and lets them reach back 30
+days instead of 7 (see above).
 
 1. Go to https://firms.modaps.eosdis.nasa.gov/api/map_key/ and enter your email.
 2. NASA emails you a key (a 32-character code).
@@ -61,6 +82,19 @@ inventory = "D:/firms/inventory.parquet"
 ```
 
 Nothing is ever written to that folder.
+
+## Daily photo from space (works, no key) {#imagery}
+
+**Photo from space for the selected day** puts NASA's true-colour image of that day
+under the dots, so you can see where cloud or smoke hid the ground. It is streamed from
+NASA GIBS (the service behind NASA Worldview); nothing is stored. Detail stops at about
+250 m, so it blurs when you zoom far in. Images are from NOAA-20 (2024 on), S-NPP
+(2016 to 2023) and Terra (earlier). Today's image fills in as the day goes on.
+
+## Saved areas
+
+Name an area and press Save. Saved areas are kept in `areas.json` in your data folder,
+a plain text file you can copy to another computer.
 
 ## Planned, not built
 

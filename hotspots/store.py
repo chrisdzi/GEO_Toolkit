@@ -2,7 +2,9 @@
 
 Layout (under the data folder):
 
-    tiles/<source>/<year>/<tile>.parquet     one fixed 5-degree tile for one calendar year
+    tiles/mirror/<year>/<tile>.parquet     one fixed 5-degree tile for one calendar year
+    tiles/recent/<year>/<tile>.parquet     the same tile's newest days, straight from NASA
+                                           (the stretch the mirror does not have yet)
 
 A file that exists is held, including an empty one ("looked, nothing there"), so the folder
 itself is the record of what has been downloaded. Files are written to `.part` and renamed.
@@ -25,7 +27,10 @@ One row per detection:
   ti4, ti5     brightness temperatures, K;  scan, track  pixel size, km
 
 Final data wins: where a satellite has final rows up to some day, its provisional rows up
-to that day are dropped.
+to that day are dropped. A detection held by both the mirror and the newest-days file is
+returned once.
+
+    coverage(area) -> how far the held data reaches, and any hole before the newest days
 """
 from __future__ import annotations
 
@@ -62,6 +67,8 @@ _CONF = {"l": ("l", "n", "h"), "n": ("n", "h"), "h": ("h",)}
 
 REFRESH_CURRENT_HOURS = 12      # this year's tiles are fetched again when older than this
 REFRESH_NRT_DAYS = 30           # older tiles that still hold provisional rows
+REFRESH_RECENT_HOURS = 3        # the newest days
+RECENT_DAYS = 45                # a range ending within this many days of today needs them
 
 
 def tile_path(source: str, year: int, tile: str) -> Path:
@@ -91,7 +98,7 @@ def read_meta(path: Path) -> dict:
     return {k.decode()[9:]: v.decode() for k, v in md.items() if k.startswith(b"hotspots.")}
 
 
-def is_stale(path: Path, year: int, now: dt.datetime | None = None) -> bool:
+def is_stale(path: Path, year: int, now: dt.datetime | None = None, source: str = "mirror") -> bool:
     now = now or dt.datetime.now(dt.timezone.utc)
     try:
         meta = read_meta(path)
@@ -100,6 +107,8 @@ def is_stale(path: Path, year: int, now: dt.datetime | None = None) -> bool:
         return True                      # unreadable footer: fetch it again
     if int(meta.get("schema_version", 0)) != SCHEMA_VERSION:
         return True
+    if source == "recent":
+        return age > dt.timedelta(hours=REFRESH_RECENT_HOURS)
     if year >= now.year:
         return age > dt.timedelta(hours=REFRESH_CURRENT_HOURS)
     return int(meta.get("nrt_rows", 0)) > 0 and age > dt.timedelta(days=REFRESH_NRT_DAYS)
@@ -107,8 +116,9 @@ def is_stale(path: Path, year: int, now: dt.datetime | None = None) -> bool:
 
 @dataclass(frozen=True)
 class Unit:
-    """One piece of the store an area needs: a tile-year from a source, or a year the
-    local archive already covers (source "local", nothing to fetch)."""
+    """One piece of the store an area needs: a tile-year from the mirror, a tile's newest
+    days (source "recent"), or a year the local archive already covers (source "local",
+    nothing to fetch)."""
     source: str
     year: int
     tile: str
@@ -143,7 +153,45 @@ def plan(area: Area, start, end, now: dt.datetime | None = None) -> list[Unit]:
             p = tile_path("mirror", year, tile)
             held = p.is_file()
             units.append(Unit("mirror", year, tile, held=held, stale=held and is_stale(p, year, now)))
+    if end >= pd.Timestamp(now.date()) - pd.Timedelta(days=RECENT_DAYS):
+        for tile in area.tiles():
+            p = tile_path("recent", now.year, tile)
+            held = p.is_file()
+            units.append(Unit("recent", now.year, tile, held=held,
+                              stale=held and is_stale(p, now.year, now, "recent")))
     return units
+
+
+def _recent_paths(area: Area) -> list[Path]:
+    root = config.data_dir() / "tiles" / "recent"
+    return [p for t in area.tiles() for p in sorted(root.glob(f"*/{t}.parquet"))]
+
+
+def coverage(area: Area, now: dt.datetime | None = None) -> dict:
+    """How far the data held for `area` reaches: {"to": time or None, "gap": (first day,
+    last day) or None}. `gap` is a run of days between the end of the mirror and the start
+    of the newest-days files that nothing on disk covers. None means unknown."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    mirror_to, recent_from, recent_to = [], [], []
+    for tile in area.tiles():
+        for source, keys, outs in (("mirror", ("covered_to",), (mirror_to,)),
+                                   ("recent", ("covers_from", "covers_to"), (recent_from, recent_to))):
+            p = tile_path(source, now.year, tile)
+            try:
+                meta = read_meta(p) if p.is_file() else {}
+            except Exception:
+                meta = {}
+            for k, out in zip(keys, outs):
+                t = pd.Timestamp(meta[k]) if meta.get(k) else None
+                out.append(None if t is None else t.tz_localize(None) if t.tzinfo is None else t.tz_convert(None))
+    m = None if not mirror_to or None in mirror_to else min(mirror_to)
+    if not recent_to or None in recent_to or None in recent_from:
+        return {"to": m, "gap": None}
+    gap = None
+    if m is not None:
+        a, b = m.normalize() + pd.Timedelta(days=1), max(recent_from).normalize() - pd.Timedelta(days=1)
+        gap = (a, b) if a <= b else None
+    return {"to": min(recent_to), "gap": gap}
 
 
 def _in(values) -> str:
@@ -183,6 +231,11 @@ def detections(area: Area, start, end, satellites=VIIRS, min_conf: str = "l") ->
     if tiles:
         parts.append(_read_tiles(tiles, area.bounds, t0, t1, sats))
     parts = [p for p in parts if len(p)]
+    newest = _recent_paths(area)
+    if newest:
+        fresh = _read_tiles(newest, area.bounds, t0, t1, sats)
+        if len(fresh):
+            parts.append(_not_held(fresh, parts))
     if not parts:
         return pd.DataFrame(columns=COLUMNS)
     df = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0]
@@ -190,12 +243,34 @@ def detections(area: Area, start, end, satellites=VIIRS, min_conf: str = "l") ->
     df = df[df["conf"].isin(_CONF[min_conf])]
     df = df[area.contains(df["lon"].to_numpy(), df["lat"].to_numpy())]
     df = drop_superseded(df)
+    df = with_local_day(df)
+    df = df[(df["day"] >= start) & (df["day"] <= end)].reset_index(drop=True)
+    return df[COLUMNS]
+
+
+def with_local_day(df: pd.DataFrame) -> pd.DataFrame:
+    """Sort by time and add solar_time and day (see the top of this file)."""
     df = df.sort_values("acq_time", kind="stable").reset_index(drop=True)
     df["acq_time"] = df["acq_time"].astype("datetime64[us]")
     df["solar_time"] = df["acq_time"] + pd.to_timedelta(np.round(df["lon"].to_numpy() * 240), unit="s")
     df["day"] = df["solar_time"].dt.normalize()
-    df = df[(df["day"] >= start) & (df["day"] <= end)].reset_index(drop=True)
-    return df[COLUMNS]
+    return df
+
+
+def _key(df: pd.DataFrame) -> pd.MultiIndex:
+    return pd.MultiIndex.from_arrays([df["satellite"], df["acq_time"].astype("datetime64[us]"),
+                                      df["lat"].round(4), df["lon"].round(4)])
+
+
+def _not_held(fresh: pd.DataFrame, parts: list[pd.DataFrame]) -> pd.DataFrame:
+    """The newest-days rows that the other parts do not already hold."""
+    fresh = fresh[~_key(fresh).duplicated()]
+    t = fresh["acq_time"].min()
+    old = [p[p["acq_time"] >= t] for p in parts]
+    old = [p for p in old if len(p)]
+    if not old:
+        return fresh
+    return fresh[~_key(fresh).isin(_key(pd.concat(old, ignore_index=True)))]
 
 
 def drop_superseded(df: pd.DataFrame) -> pd.DataFrame:

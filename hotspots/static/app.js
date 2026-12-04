@@ -51,21 +51,26 @@ document.addEventListener("mouseout", (e) => { if (e.target.closest("[data-tip]"
 const S = {
   meta: null, start: 0, end: 0, sats: new Set(["N20", "N21", "SNPP"]),
   area: null,            // [[lat, lng], ...] of the drawn polygon
+  areaName: null,        // set when the area on the map is a saved one
+  saved: [],             // [{name, points}] from the server
   data: null, frame: 0, trail: 1, speed: 8, playing: false,
+  live: null, liveOn: false,   // the world's last 24 hours
+  photo: false,                // NASA's image of the selected day under the dots
 };
 let map, dots, areaLayer = null;
 const sat = (id) => S.meta.satellites.find((s) => s.id === id);
 
 function save() {
   try {
-    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail }));
+    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, liveOn: S.liveOn, photo: S.photo }));
   } catch (e) { /* no storage */ }
 }
 function restore() {
   try {
     const o = JSON.parse(localStorage.getItem("hotspots-state") || "null");
     if (!o) return;
-    if (Array.isArray(o.area) && o.area.length >= 3) S.area = o.area;
+    if (Array.isArray(o.area) && o.area.length >= 3) { S.area = o.area; S.areaName = typeof o.areaName === "string" ? o.areaName : null; }
+    S.liveOn = o.liveOn === true; S.photo = o.photo === true;
     if (Array.isArray(o.sats)) S.sats = new Set(o.sats.filter((s) => sat(s)));
     if (o.start && o.end && o.start <= o.end) { S.start = o.start; S.end = Math.min(o.end, toNum(S.meta.today)); }
     if ([0, 1, 3, 7, 30].includes(o.trail)) S.trail = o.trail;
@@ -103,7 +108,8 @@ function showArea() {
   const has = !!S.area;
   $("#zoom-area").hidden = $("#clear-area").hidden = !has;
   $("#go").disabled = !has;
-  if (!draw.active) $("#draw").textContent = has ? "Draw a new area" : "Draw area";
+  if (!draw.active) $("#draw").textContent = has ? "Redraw" : "Draw area";
+  showSaved();
   if (!has) {
     $("#area-info").textContent = "No area yet. Zoom to the place you care about, then draw around it.";
     return;
@@ -112,8 +118,36 @@ function showArea() {
   const km2 = areaKm2(S.area);
   $("#area-info").textContent = `${num(km2)} km² (about ${num(Math.sqrt(km2))} km across).`;
 }
-function setArea(pts) {
+function showSaved() {
+  const sel = $("#saved");
+  if (!S.saved.some((a) => a.name === S.areaName)) S.areaName = null;
+  sel.replaceChildren(el("option", { value: "", text: "Saved areas…" }), ...S.saved.map((a) => el("option", { value: a.name, text: a.name })));
+  sel.value = S.areaName || "";
+  $("#saved-row").hidden = !S.saved.length;
+  $("#delete-saved").hidden = !S.areaName;
+  $("#save-row").hidden = !S.area || !!S.areaName;
+}
+async function saveArea() {
+  const input = $("#area-name"), name = input.value.trim();
+  if (!name) return input.focus();
+  try {
+    S.saved = (await (await api("/api/areas", { name, points: S.area })).json()).areas;
+    S.areaName = (S.saved.find((a) => a.name.toLowerCase() === name.toLowerCase()) || {}).name || null;
+    input.value = "";
+    showSaved();
+    save();
+  } catch (e) { setStatus(e.message, "error"); }
+}
+async function deleteSaved() {
+  try {
+    S.saved = (await (await api("/api/areas/delete", { name: S.areaName })).json()).areas;
+    showSaved();
+    save();
+  } catch (e) { setStatus(e.message, "error"); }
+}
+function setArea(pts, name = null) {
   S.area = pts;
+  S.areaName = name;
   S.data = null;
   $("#plan").hidden = true;
   showArea();
@@ -129,7 +163,7 @@ function setDrawing(on) {
   draw.line.setLatLngs([]); draw.guide.setLatLngs([]);
   if (on) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
   map.getContainer().style.cursor = on ? "crosshair" : "";
-  $("#draw").textContent = on ? "Drawing: double-click to finish" : S.area ? "Draw a new area" : "Draw area";
+  $("#draw").textContent = on ? "Drawing: double-click to finish" : S.area ? "Redraw" : "Draw area";
   $("#draw").setAttribute("aria-pressed", String(on));
   if (on) setStatus("Click to add corners. Double-click, or click the first corner, to finish. Esc cancels.");
 }
@@ -161,6 +195,16 @@ function wireDrawing() {
   });
   $("#draw").addEventListener("click", () => setDrawing(!draw.active));
   $("#clear-area").addEventListener("click", () => { setDrawing(false); setArea(null); });
+  $("#save-area").addEventListener("click", saveArea);
+  $("#area-name").addEventListener("keydown", (e) => { if (e.key === "Enter") saveArea(); });
+  $("#delete-saved").addEventListener("click", deleteSaved);
+  $("#saved").addEventListener("change", (e) => {
+    const a = S.saved.find((x) => x.name === e.target.value);
+    if (!a) { S.areaName = null; showSaved(); return save(); }
+    setDrawing(false);
+    setArea(a.points, a.name);
+    map.fitBounds(areaLayer.getBounds(), { padding: [30, 30] });
+  });
   $("#zoom-area").addEventListener("click", () => areaLayer && map.fitBounds(areaLayer.getBounds(), { padding: [30, 30] }));
 }
 
@@ -237,16 +281,7 @@ async function loadPoints() {
   try {
     const res = await fetch("/api/points", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request()), signal: pointsAbort.signal });
     if (!res.ok) throw new Error((await res.json()).error || res.statusText);
-    const buf = await res.arrayBuffer();
-    const hl = new DataView(buf).getUint32(0, true);
-    const d = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
-    let off = 4 + hl;
-    for (const a of d.arrays) {
-      const T = TYPES[a.dtype];
-      d[a.name] = new T(buf.slice(off, off + a.length * T.BYTES_PER_ELEMENT));
-      off += a.length * T.BYTES_PER_ELEMENT;
-    }
-    prepare(d);
+    const d = unpack(await res.arrayBuffer());
     S.data = d;
     S.frame = keepDay != null && keepDay >= d.t0 && keepDay < d.t0 + d.days ? keepDay - d.t0 : busiestRecent(d);
     describe();
@@ -254,6 +289,45 @@ async function loadPoints() {
   } catch (e) {
     if (e.name !== "AbortError") setStatus("Could not load detections: " + e.message, "error");
   }
+}
+
+function unpack(buf) {                                      // see pack() in server.py
+  const hl = new DataView(buf).getUint32(0, true);
+  const d = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
+  let off = 4 + hl;
+  for (const a of d.arrays) {
+    const T = TYPES[a.dtype];
+    d[a.name] = new T(buf.slice(off, off + a.length * T.BYTES_PER_ELEMENT));
+    off += a.length * T.BYTES_PER_ELEMENT;
+  }
+  prepare(d);
+  return d;
+}
+async function loadLive() {
+  const note = $("#live-info");
+  note.textContent = "Downloading the last 24 hours (about 8 MB)";
+  try {
+    const d = unpack(await (await api("/api/last24")).arrayBuffer());
+    d.loaded = Date.now();
+    d.present = new Set(Array.from(new Set(d.s || []), (k) => d.satellites[k]));
+    S.live = d;
+    const t = d.fetched ? new Date(d.fetched) : null;
+    note.textContent = `${num(d.total)} detections worldwide` + (t ? `, fetched from NASA at ${hhmm(t.getUTCHours() * 60 + t.getUTCMinutes())} UTC` : "") + ". Provisional data.";
+  } catch (e) {
+    S.live = null; S.liveOn = false; $("#live").checked = false;
+    note.textContent = e.message;
+  }
+  describe();
+  drawAll();
+}
+function setLive(on) {
+  S.liveOn = on;
+  save();
+  if (!on) $("#live-info").textContent = "";
+  if (on && (!S.live || Date.now() - S.live.loaded > 36e5)) return loadLive();
+  if (on) $("#live-info").textContent = `${num(S.live.total)} detections worldwide. Provisional data.`;
+  describe();
+  drawAll();
 }
 
 function prepare(d) {
@@ -289,15 +363,24 @@ function busiestRecent(d) {                                 // open on the lates
 
 function describe() {
   const d = S.data, lg = $("#legend");
+  const live = S.liveOn && S.live && S.live.lat ? S.live : null;
   lg.replaceChildren();
-  if (d.mode === "too_big") {
+  const shown = new Set(live ? live.satellites.filter((s) => S.sats.has(s) && live.present.has(s)) : []);
+  if (!d) {
+    if (live) setStatus(S.area ? "Pick dates, then press Show detections" : "Showing the last 24 hours. Draw an area to look further back.");
+  } else if (d.mode === "too_big") {
     setStatus(`${num(d.total)} detections is more than the page can show at once (limit ${num(S.meta.max_points)}): shorten the dates or draw a smaller area`, "error");
   } else if (d.mode === "empty") {
     setStatus(S.sats.size ? "No detections in this area for these dates and satellites" : "Tick at least one satellite");
   } else {
+    const behind = d.data_to && toNum(d.data_to.slice(0, 10)) < d.t0 + d.days - 1;
     setStatus(`${num(d.total)} detections in the area · each dot is one hot pixel`
-      + (d.provisional ? ` · ${num(d.provisional)} provisional` : ""));
-    for (const s of d.satellites) lg.append(el("div", { class: "row" }, el("span", { class: "swatch", style: `background:${SAT_COLOR[s]}` }), sat(s).label));
+      + (d.provisional ? ` · ${num(d.provisional)} provisional` : "")
+      + (behind ? ` · data reaches ${nice(toNum(d.data_to.slice(0, 10)))}` : ""));
+    for (const s of d.satellites) shown.add(s);
+  }
+  for (const s of S.meta.satellites) if (shown.has(s.id)) lg.append(el("div", { class: "row" }, el("span", { class: "swatch", style: `background:${SAT_COLOR[s.id]}` }), s.label));
+  if (d && d.mode === "points") {
     if (d.low_confidence) lg.append(el("div", { class: "row" }, el("span", { class: "swatch faint", style: "background:#f0efec" }), "faint = low confidence"));
   }
   lg.hidden = !lg.children.length;
@@ -318,7 +401,7 @@ function play(on) {
   S.playing = on && !!S.data;
   $("#play").textContent = S.playing ? "Pause" : "Play";
   clearInterval(playTimer);
-  if (!S.playing) return;
+  if (!S.playing) return syncPhoto();
   if (S.frame >= S.data.days - 1) S.frame = 0;
   playTimer = setInterval(() => {
     if (!S.data || S.frame >= S.data.days - 1) return play(false);
@@ -331,6 +414,7 @@ function play(on) {
 function drawAll() {
   drawMap();
   drawTimeline();
+  syncPhoto();
   const d = S.data, ok = d && d.days;
   $("#day").disabled = !ok;
   if (!ok) { $("#clock").textContent = ""; return; }
@@ -357,14 +441,18 @@ function drawMap() {
   const [g, W, H] = sizeCanvas(dots);
   g.clearRect(0, 0, W, H);
   const d = S.data;
+  if (S.liveOn && S.live && S.live.lat) paint(g, S.live, 0, S.live.lat.length, W, H);
   if (!d || !d.lat || !d.lat.length) return;
-  const { scale, ox, oy } = projector();
   const [lo, hi] = windowFrames();
+  paint(g, d, d.off[lo], d.off[hi + 1], W, H);
+}
+function paint(g, d, a, b, W, H) {                          // rows a..b of one data set
+  const { scale, ox, oy } = projector();
   const z = map.getZoom(), r = z >= 11 ? 5 : z >= 8 ? 4 : z >= 6 ? 3 : 2, h = r / 2;
-  const a = d.off[lo], b = d.off[hi + 1];
   for (let pass = 0; pass < 2; pass++) {                    // low confidence first and faint, the rest on top
     g.globalAlpha = pass === 0 ? 0.3 : 0.9;
     for (let s = 0; s < d.satellites.length; s++) {
+      if (!S.sats.has(d.satellites[s])) continue;
       g.fillStyle = SAT_COLOR[d.satellites[s]];
       for (let i = a; i < b; i++) {
         if (d.s[i] !== s || ((d.flags[i] >> 1 & 3) === 0) !== (pass === 0)) continue;
@@ -376,22 +464,23 @@ function drawMap() {
   }
   g.globalAlpha = 1;
 }
-function nearestDetection(px, py) {
-  const d = S.data;
-  if (!d || d.mode !== "points") return null;
-  const [lo, hi] = windowFrames();
-  const a = d.off[lo], b = d.off[hi + 1];
-  if (b - a > 150000) return null;
+function nearestDetection(px, py) {                         // -> [data set, row] or null
   const { scale, ox, oy } = projector();
-  let best = -1, bd = 49;
-  for (let i = a; i < b; i++) {
-    const q = (d.mx[i] * scale - ox - px) ** 2 + (d.my[i] * scale - oy - py) ** 2;
-    if (q < bd) { bd = q; best = i; }
-  }
-  return best < 0 ? null : best;
+  let best = null, bd = 49;
+  const scan = (d, a, b) => {
+    if (b - a > 400000) return;
+    for (let i = a; i < b; i++) {
+      const q = (d.mx[i] * scale - ox - px) ** 2 + (d.my[i] * scale - oy - py) ** 2;
+      if (q < bd && S.sats.has(d.satellites[d.s[i]])) { bd = q; best = [d, i]; }
+    }
+  };
+  if (S.liveOn && S.live && S.live.lat) scan(S.live, 0, S.live.lat.length);
+  const d = S.data;
+  if (d && d.mode === "points") { const [lo, hi] = windowFrames(); scan(d, d.off[lo], d.off[hi + 1]); }
+  return best;
 }
-function detectionTip(i) {
-  const d = S.data, s = sat(d.satellites[d.s[i]]), fl = d.flags[i];
+function detectionTip(d, i) {
+  const s = sat(d.satellites[d.s[i]]), fl = d.flags[i];
   const utc = d.t[i], local = utc + d.lon[i] * 4;           // minutes since the first day, 00:00 UTC
   const size = d.scan[i] ? `${Math.round(d.scan[i] * 1000)} × ${Math.round((d.track[i] || d.scan[i]) * 1000)} m pixel` : `${s.pixel} pixel`;
   return `<div class="trow"><span class="swatch" style="background:${SAT_COLOR[s.id]}"></span><b>${s.label}</b><span>${s.sensor}</span></div>`
@@ -424,6 +513,10 @@ function drawBars(canvas, o) {
     g.beginPath(); g.moveTo(padL, y + 0.5); g.lineTo(W - padR, y + 0.5); g.stroke();
     g.fillText(v >= 1e4 ? (v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : Math.round(v / 1e3) + "k") : num(v), padL - 6, y);
   }
+  for (const [a, b] of o.nodata || []) {                    // days with nothing downloaded: hatched, not zero
+    g.fillStyle = hatch(g);
+    g.fillRect(padL + a * bw, padT, (b - a + 1) * bw, ph);
+  }
   if (o.cursor) {
     const x0 = padL + o.cursor[0] * bw, x1 = padL + (o.cursor[1] + 1) * bw;
     g.fillStyle = "rgba(240,239,236,0.10)"; g.fillRect(x0, padT, Math.max(1, x1 - x0), ph);
@@ -451,6 +544,16 @@ function drawBars(canvas, o) {
   g.strokeStyle = css("--axis");
   g.beginPath(); g.moveTo(padL, padT + ph + 0.5); g.lineTo(W - padR, padT + ph + 0.5); g.stroke();
 }
+let hatchTile = null;
+function hatch(g) {
+  if (!hatchTile) {
+    hatchTile = el("canvas", { width: 6, height: 6 });
+    const h = hatchTile.getContext("2d");
+    h.strokeStyle = "rgba(240,239,236,0.28)"; h.lineWidth = 1;
+    h.beginPath(); h.moveTo(-1, 7); h.lineTo(7, -1); h.stroke();
+  }
+  return g.createPattern(hatchTile, "repeat");
+}
 function barAt(canvas, e) {
   const g = canvas._geom, r = canvas.getBoundingClientRect();
   if (!g || !g.n) return -1;
@@ -464,12 +567,15 @@ function barTip(o, i, e) {
     html += `<div class="trow"><span class="swatch" style="background:${SAT_COLOR[s]}"></span><span>${sat(s).label}</span><span>${o.series[s][i].toLocaleString("en-US")}</span></div>`;
   }
   if (o.sats.length > 1) html += `<div class="trow"><span></span><span>All</span><span>${total.toLocaleString("en-US")}</span></div>`;
-  html += `<span class="dim">Nominal and high confidence only</span>`;
+  html += (o.nodata || []).some(([a, b]) => i >= a && i <= b)
+    ? `<span class="dim">Nothing downloaded for these days: no data, not zero</span>`
+    : `<span class="dim">Nominal and high confidence only</span>`;
   showTip(html, e.clientX, e.clientY);
 }
 function timelineOpts() {
   const d = S.data, [lo, hi] = windowFrames();
-  return { series: d.binned, sats: d.satellites, t0: d.t0, step: d.bin, last: d.t0 + d.days - 1,
+  const nodata = (d.no_data || []).map(([a, b]) => [Math.ceil(a / d.bin), Math.floor((b + 1) / d.bin) - 1]).filter(([a, b]) => a <= b);
+  return { series: d.binned, sats: d.satellites, t0: d.t0, step: d.bin, last: d.t0 + d.days - 1, nodata,
     cursor: [Math.floor(lo / d.bin), Math.floor(hi / d.bin)] };
 }
 function drawTimeline() {
@@ -488,7 +594,7 @@ function buildSensors() {
       cb.addEventListener("change", () => {
         cb.checked ? S.sats.add(s.id) : S.sats.delete(s.id);
         save();
-        if (S.data) loadPoints();
+        if (S.data) loadPoints(); else { describe(); drawAll(); }
       });
       const span = s.to ? `${s.from.slice(0, 4)} to ${nice(toNum(s.to))}` : `since ${s.from.slice(0, 4)}`;
       box.append(el("label", { class: "check" + (s.to ? " off" : ""), "data-tip": `<b>${s.label}</b> carries the ${s.sensor} sensor (${s.pixel} pixels).<br>Data from ${nice(toNum(s.from))}${s.to ? " until it stopped on " + nice(toNum(s.to)) : " to today"}.` }, cb,
@@ -523,14 +629,18 @@ function buildSources() {
     el("div", { class: "cards" },
       card(by("viirs"), "History is read from a public copy of NASA's archive (the Portolan mirror on Source Cooperative). No key is needed."),
       card(by("modis"), "Same route as VIIRS. Useful for the years before 2012."),
-      card(by("firms_key"), ["The public copy can be a few days behind. A free key lets the tool ask NASA directly for the newest days (coming in the next version). Get one at ",
+      card(by("recent"), "The public copy can be a week behind. The days after it come straight from NASA as provisional data: with a key only your area is asked for; without one the tool downloads NASA's world files of the last 7 days (about 55 MB, shared by all areas, refreshed every 3 hours). Days that nothing covers are hatched in the chart."),
+      card(by("firms_key"), ["Optional. With a key the newest days download in seconds and can reach back 30 days instead of 7. Get one at ",
         link("https://firms.modaps.eosdis.nasa.gov/api/map_key/", "firms.modaps.eosdis.nasa.gov"), ", then put it in a file named .env in the data folder as FIRMS_MAP_KEY=your key."]),
       card(by("local_archive"), "For people who already hold a bulk copy of FIRMS: point settings.toml in the data folder at it and those years are read in place.")),
+    el("h3", { text: "Imagery" }),
+    el("div", { class: "cards" },
+      card(by("gibs"), "Tick \"Photo from space for the selected day\" on the map. Images come from NASA GIBS: NOAA-20 from 2024, S-NPP for 2016 to 2023, Terra before that. Today's image fills in during the day.")),
     el("h3", { text: "Not connected yet" }),
     el("p", { text: "These are planned. They are listed so you can see where the tool is going; nothing here works yet." }),
     el("div", { class: "cards" }, S.meta.sources.filter((s) => s.status === "planned").map((s) => card(s))),
     el("h3", { text: "Credits" }),
-    el("p", {}, "Fire data: NASA FIRMS / LANCE, republished by the Portolan project. Map: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data), free for non-commercial use; street map © OpenStreetMap contributors. Full terms are in ATTRIBUTION.md."));
+    el("p", {}, "Fire data: NASA FIRMS / LANCE, republished by the Portolan project. Daily images: NASA GIBS. Map: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data), free for non-commercial use; street map © OpenStreetMap contributors. Full terms are in ATTRIBUTION.md."));
 }
 function syncInputs() {
   $("#start").value = toIso(S.start);
@@ -564,6 +674,10 @@ function wire() {
     save();
   });
   $("#go").addEventListener("click", go);
+  $("#live").checked = S.liveOn;
+  $("#live").addEventListener("change", (e) => setLive(e.target.checked));
+  $("#photo").checked = S.photo;
+  $("#photo").addEventListener("change", (e) => { S.photo = e.target.checked; save(); syncPhoto(); });
   $("#cancel").addEventListener("click", () => api("/api/cancel", {}));
   $("#play").addEventListener("click", () => play(!S.playing));
   const hold = (btn, step) => {                       // click = one day, hold = repeat
@@ -599,15 +713,38 @@ function wire() {
     if (i >= 0) barTip(timelineOpts(), i, e);
   });
   tl.addEventListener("mouseleave", hideTip);
-  let fitted = false;                                 // zoom to a saved area once the map has its real size
-  new ResizeObserver(() => {
-    map.invalidateSize();
-    if (!fitted && map.getSize().y > 100) {
-      fitted = true;
-      if (areaLayer) map.fitBounds(areaLayer.getBounds(), { padding: [30, 30], animate: false });
-    }
-    drawAll();
-  }).observe($("#stage"));
+  new ResizeObserver(() => { map.invalidateSize(); fitFirst(); drawAll(); }).observe($("#stage"));
+}
+let fitted = false;
+function fitFirst() {                                 // zoom to the remembered area once the map has its real size
+  if (fitted || map.getSize().y <= 100) return;
+  fitted = true;
+  if (areaLayer) map.fitBounds(areaLayer.getBounds(), { padding: [30, 30], animate: false });
+}
+
+// NASA's true-colour image of one day (GIBS, no key). Detail stops at zoom 9, about 250 m.
+const GIBS = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/{layer}_CorrectedReflectance_TrueColor/default/{day}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg";
+const photoSource = (n) => (n >= toNum("2024-01-01") ? "VIIRS_NOAA20" : n >= toNum("2016-01-01") ? "VIIRS_SNPP" : "MODIS_Terra");
+let photo = null, photoDay = null, photoTimer = null;
+function syncPhoto() {
+  if (!map) return;
+  clearTimeout(photoTimer);
+  if (!S.photo) {
+    if (photo) { map.removeLayer(photo); photo = null; photoDay = null; }
+    $("#photo-info").textContent = "";
+    return;
+  }
+  if (S.playing) return;                                    // one image per day is too much to stream while playing
+  const today = toNum(S.meta.today);
+  const n = Math.min(today, S.data && S.data.days ? S.data.t0 + S.frame : today - 1);
+  if (n === photoDay) return;
+  photoTimer = setTimeout(() => {
+    photoDay = n;
+    const url = GIBS.replace("{layer}", photoSource(n)).replace("{day}", toIso(n));
+    if (photo) photo.setUrl(url);
+    else photo = L.tileLayer(url, { maxZoom: 16, maxNativeZoom: 9, zIndex: 2, noWrap: true, attribution: 'Daily image: <a href="https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api" target="_blank" rel="noopener">NASA GIBS</a>' }).addTo(map);
+    $("#photo-info").textContent = `Showing ${nice(n)}, one daytime pass. Zoom out if it looks blurred.`;
+  }, 300);
 }
 
 function wireMap() {
@@ -617,10 +754,10 @@ function wireMap() {
   const eoxAttr = '<a href="https://cloudless.eox.at" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024), non-commercial use';
   const fire = 'Fire data: <a href="https://firms.modaps.eosdis.nasa.gov" target="_blank" rel="noopener">NASA FIRMS</a>';
   const hybrid = L.layerGroup([
-    L.tileLayer(EOX + "s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg", { attribution: `${eoxAttr} | ${fire}`, maxZoom: 16, maxNativeZoom: 14, noWrap: true }),
-    L.tileLayer(EOX + "overlay_bright_3857/default/g/{z}/{y}/{x}.png", { attribution: "Labels © OpenStreetMap contributors, EOX", maxZoom: 16, maxNativeZoom: 13, noWrap: true }),
+    L.tileLayer(EOX + "s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg", { attribution: `${eoxAttr} | ${fire}`, maxZoom: 16, maxNativeZoom: 14, noWrap: true, zIndex: 1 }),
+    L.tileLayer(EOX + "overlay_bright_3857/default/g/{z}/{y}/{x}.png", { attribution: "Labels © OpenStreetMap contributors, EOX", maxZoom: 16, maxNativeZoom: 13, noWrap: true, zIndex: 3 }),
   ]).addTo(map);
-  const street = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: `© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors | ${fire}`, maxZoom: 16, noWrap: true });
+  const street = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: `© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors | ${fire}`, maxZoom: 16, noWrap: true, zIndex: 1 });
   L.control.layers({ "Satellite with labels": hybrid, "Street map": street }, null, { position: "topleft" }).addTo(map);
   dots = el("canvas", { id: "dots" });
   map.getContainer().append(dots);
@@ -632,9 +769,9 @@ function wireMap() {
     if (draw.active) return;
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(() => {
-      const i = nearestDetection(e.containerPoint.x, e.containerPoint.y);
-      if (i == null) return hideTip();
-      showTip(detectionTip(i), e.originalEvent.clientX, e.originalEvent.clientY);
+      const hit = nearestDetection(e.containerPoint.x, e.containerPoint.y);
+      if (!hit) return hideTip();
+      showTip(detectionTip(hit[0], hit[1]), e.originalEvent.clientX, e.originalEvent.clientY);
     });
   });
   map.on("mouseout", () => { cancelAnimationFrame(raf); hideTip(); });
@@ -646,6 +783,7 @@ async function start() {
   S.end = toNum(S.meta.today);
   S.start = S.end - 364;
   restore();
+  try { S.saved = (await (await api("/api/areas")).json()).areas; } catch (e) { /* the page works without them */ }
   $("#data-dir").textContent = "Data folder: " + S.meta.data_dir;
   buildSensors();
   buildSources();
@@ -655,7 +793,8 @@ async function start() {
   wire();
   showArea();
   if (S.area) setStatus("Pick dates, then press Show detections");
-  requestAnimationFrame(() => { map.invalidateSize(); drawAll(); });
+  requestAnimationFrame(() => { map.invalidateSize(); fitFirst(); drawAll(); });
   watchJob();                                          // pick up a download that is still running
+  if (S.liveOn) loadLive();
 }
 start().catch((e) => { setStatus("Could not start: " + e.message, "error"); console.error(e); });

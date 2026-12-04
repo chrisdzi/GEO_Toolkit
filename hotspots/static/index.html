@@ -57,6 +57,14 @@
         <button id="clear-area" hidden>Remove</button>
       </div>
       <p id="area-info" class="small muted">No area yet. Zoom to the place you care about, then draw around it.</p>
+      <div class="row gap-top" id="save-row" hidden>
+        <input type="text" id="area-name" placeholder="Name it to keep it" maxlength="60" aria-label="Name for this area">
+        <button id="save-area">Save</button>
+      </div>
+      <div class="row gap-top" id="saved-row" hidden>
+        <select id="saved" aria-label="Saved areas"></select>
+        <button id="delete-saved" hidden data-tip="Forget this saved area. Downloaded data is kept, and the outline stays on the map until you remove it.">Delete</button>
+      </div>
     </section>
 
     <section>
@@ -76,6 +84,16 @@
       <button id="go" class="primary wide" disabled>Show detections</button>
       <div id="plan" class="small" hidden></div>
       <div id="progress" hidden><div id="bar"><i></i></div><div class="row"><span id="progress-text" class="small muted grow"></span><button id="cancel">Stop</button></div></div>
+    </section>
+
+    <section>
+      <h2>Also on the map</h2>
+      <label class="check" data-tip="Every detection in the world from the last 24 hours, straight from NASA (about 8 MB, refreshed hourly). Works without drawing an area. Uses the satellites ticked above.">
+        <input type="checkbox" id="live"><span class="name">Last 24 hours, whole world</span></label>
+      <p id="live-info" class="small muted note"></p>
+      <label class="check" data-tip="NASA's true-colour image for the day you are looking at, under the dots, so you can see cloud and smoke. Detail stops at about 250 m. Streamed, nothing is stored.">
+        <input type="checkbox" id="photo"><span class="name">Photo from space for the selected day</span></label>
+      <p id="photo-info" class="small muted note"></p>
     </section>
 
     <section>

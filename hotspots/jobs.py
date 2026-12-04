@@ -2,31 +2,43 @@
 
     job = start(units)      # units from store.plan(); only the needed ones are fetched
     status()                # dict for the page: state, done, total, message, errors
-    cancel()
+    cancel()                # also interrupts the read that is running
 
 A job is always "what is needed minus what is held", so stopping and starting again
 continues where it stopped. A tile that fails is reported and skipped; a stale tile that
-fails to refresh keeps its old file.
+fails to refresh keeps its old file. History (the mirror) is fetched before the newest
+days, because the newest days start where the mirror ends.
 """
 from __future__ import annotations
 
+import datetime as dt
 import threading
 import time
 
-from . import store
-from .sources import mirror
+import pandas as pd
+
+from . import config, store
+from .sources import mirror, recent
 
 _lock = threading.Lock()
 _job: dict = {"state": "idle", "done": 0, "total": 0, "message": "", "errors": [], "rows": 0}
 _cancel = threading.Event()
 _thread: threading.Thread | None = None
+FETCHED = ("mirror", "recent")
 
 
 def estimate(units: list[store.Unit]) -> dict:
-    need = [u for u in units if u.needed]
+    need = [u for u in units if u.needed and u.source in FETCHED]
+    old = sum(u.source == "mirror" for u in need)
+    new = len(need) - old
+    seconds = old * mirror.SECONDS_PER_UNIT
+    if new and config.map_key():
+        seconds += new * recent.SECONDS_TILE_API
+    elif new:
+        seconds += new + (0 if recent.world_is_fresh("7d") else recent.SECONDS_WORLD)
     return {"units": len(units), "to_fetch": len(need), "held": len(units) - len(need),
             "local_years": sorted(u.year for u in units if u.source == "local"),
-            "seconds": len(need) * mirror.SECONDS_PER_UNIT}
+            "seconds": seconds}
 
 
 def status() -> dict:
@@ -39,29 +51,49 @@ def _set(**kw) -> None:
         _job.update(kw)
 
 
+def _mirror_reach() -> pd.Timestamp:
+    try:
+        return mirror.covered_to().tz_localize(None)
+    except Exception:                     # mirror unreachable: ask NASA for the last week
+        return pd.Timestamp(dt.datetime.now(dt.timezone.utc).date()) - pd.Timedelta(days=7)
+
+
 def _run(units: list[store.Unit]) -> None:
     t0 = time.time()
     rows = 0
+    since = None
     for i, u in enumerate(units):
         if _cancel.is_set():
-            _set(state="cancelled", message=f"Stopped after {i} of {len(units)}. What was downloaded is kept.")
-            return
-        _set(done=i, message=f"Downloading {u.year}, tile {u.tile}")
+            break
+        dest = store.tile_path(u.source, u.year, u.tile)
         try:
-            rows += mirror.fetch(u.year, u.tile, store.tile_path(u.source, u.year, u.tile))
+            if u.source == "mirror":
+                _set(done=i, message=f"Downloading {u.year}, tile {u.tile}")
+                rows += mirror.fetch(u.year, u.tile, dest)
+            else:
+                _set(done=i, message=f"Downloading the newest days, tile {u.tile}")
+                if since is None:
+                    since = _mirror_reach()
+                rows += recent.fetch(u.tile, dest, since, stop=_cancel.is_set)
         except Exception as e:            # report and carry on with the rest
+            if _cancel.is_set():
+                break
             with _lock:
                 _job["errors"].append(f"{u.year} {u.tile}: {e}")
         _set(rows=rows)
-    errors = status()["errors"]
-    msg = f"Downloaded {len(units) - len(errors)} of {len(units)} pieces in {time.time() - t0:.0f} s."
-    _set(state="failed" if len(errors) == len(units) and units else "done", done=len(units), message=msg)
+    else:
+        errors = status()["errors"]
+        msg = f"Downloaded {len(units) - len(errors)} of {len(units)} pieces in {time.time() - t0:.0f} s."
+        _set(state="failed" if len(errors) == len(units) and units else "done", done=len(units), message=msg)
+        return
+    _set(state="cancelled", message="Stopped. What was downloaded is kept.")
 
 
 def start(units: list[store.Unit]) -> dict:
     """Begin fetching the needed units. Returns the status; refuses while a job is running."""
     global _thread
-    need = [u for u in units if u.needed and u.source == "mirror"]
+    need = [u for u in units if u.needed and u.source in FETCHED]
+    need.sort(key=lambda u: u.source != "mirror")          # stable: history first
     with _lock:
         if _job["state"] == "running":
             return dict(_job, errors=list(_job["errors"]), refused="A download is already running.")
@@ -76,6 +108,7 @@ def start(units: list[store.Unit]) -> dict:
 
 def cancel() -> dict:
     _cancel.set()
+    mirror.interrupt()
     return status()
 
 

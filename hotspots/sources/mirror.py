@@ -6,6 +6,8 @@ whole FIRMS archive as one GeoParquet file per year, sorted in space, so reading
 FIRMS, released by the mirror as CC0.
 
     fetch(year, tile, dest) -> rows written
+    covered_to()            -> the time of the newest detection the mirror holds
+    interrupt()             -> stop a read that is running (the Stop button)
 
 The mirror is run by volunteers: every read is checked against the columns this code
 expects before anything is written, and the address can be changed in settings.toml.
@@ -13,6 +15,7 @@ expects before anything is written, and the address can be changed in settings.t
 from __future__ import annotations
 
 import datetime as dt
+import time
 from pathlib import Path
 
 import duckdb
@@ -30,6 +33,55 @@ SECONDS_PER_UNIT = 8          # measured: 4-10 s for one tile-year, more where f
 
 class MirrorError(RuntimeError):
     pass
+
+
+_active: duckdb.DuckDBPyConnection | None = None     # the read in progress, for interrupt()
+_covered = {"at": 0.0, "url": "", "value": None}
+
+
+def interrupt() -> None:
+    con = _active
+    if con is not None:
+        try:
+            con.interrupt()
+        except Exception:
+            pass
+
+
+def _live(url: str) -> str:
+    return url.rsplit("/", 1)[0] + "/live.parquet"
+
+
+def covered_to(max_age: float = 3600) -> pd.Timestamp:
+    """The newest detection time in the mirror (read from file footers, about 2 s; kept
+    for an hour). The mirror can be a week behind NASA, so this decides where the
+    newest-days source has to start."""
+    template = config.mirror_url()
+    if _covered["value"] is not None and _covered["url"] == template and time.time() - _covered["at"] < max_age:
+        return _covered["value"]
+    year = dt.datetime.now(dt.timezone.utc).year
+    con = _connect()
+    best = None
+    try:
+        for y in (year, year - 1):                   # early January: the new year may not exist yet
+            url = template.format(year=y)
+            for f in (_live(url), url):
+                try:
+                    v = con.execute("SELECT max(stats_max_value) FROM parquet_metadata(?) "
+                                    "WHERE path_in_schema = 'acq_datetime'", [f]).fetchone()[0]
+                except Exception:
+                    continue
+                if v:
+                    t = pd.Timestamp(v)
+                    best = t if best is None or t > best else best
+            if best is not None:
+                break
+    finally:
+        con.close()
+    if best is None:
+        raise MirrorError("Could not read how recent the mirror is.")
+    _covered.update(at=time.time(), url=template, value=best)
+    return best
 
 
 def _connect() -> duckdb.DuckDBPyConnection:
@@ -84,8 +136,10 @@ def _check(con, url: str) -> None:
 
 def fetch(year: int, tile: str, dest: Path) -> int:
     """Download one tile-year into `dest`. Raises MirrorError with a message for the user."""
+    global _active
     url = config.mirror_url().format(year=year)
-    con = _connect()
+    current = year >= dt.datetime.now(dt.timezone.utc).year
+    con = _active = _connect()
     try:
         try:
             _check(con, url)
@@ -94,19 +148,26 @@ def fetch(year: int, tile: str, dest: Path) -> int:
             raise
         except Exception as e:
             raise MirrorError(f"Could not read {year} from the mirror: {str(e).splitlines()[0][:200]}") from None
-        if year >= dt.datetime.now(dt.timezone.utc).year:
+        if current:
             # the running year also has a small file of the newest days; absent for past years
-            live = url.rsplit("/", 1)[0] + "/live.parquet"
             try:
-                frames.append(_read(con, live, tile_bounds(tile)))
+                frames.append(_read(con, _live(url), tile_bounds(tile)))
             except Exception:
                 pass
     finally:
+        _active = None
         con.close()
+    covered = ""
+    if current:
+        try:
+            covered = covered_to().isoformat()
+        except MirrorError:
+            pass
     df = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     df = df.drop_duplicates(["satellite", "acq_time", "lat", "lon"])
     bad = set(df["processing"].unique()) - {"SP", "NRT"}
     if bad:
         raise MirrorError(f"The mirror returned an unknown quality flag ({sorted(bad)}). Nothing was saved.")
     last = df["acq_time"].max() if len(df) else None
-    return store.write_tile(df, dest, source="mirror", url=url, last_time="" if last is None else last.isoformat())
+    return store.write_tile(df, dest, source="mirror", url=url, covered_to=covered,
+                            last_time="" if last is None else last.isoformat())

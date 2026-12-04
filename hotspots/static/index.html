@@ -46,6 +46,18 @@
         <span id="clock"></span>
       </div>
       <canvas id="timeline" aria-label="Detections per day in the area; click to pick a day"></canvas>
+      <div id="hexbar" hidden>
+        <span class="swatch hexsw"></span><span id="hex-title"></span>
+        <label>compared with
+          <select id="hex-ref">
+            <option value="whole">the whole area</option>
+            <option value="near">its immediate surroundings</option>
+            <option value="usual">its own usual for the season</option>
+          </select>
+        </label>
+        <span id="hex-key" class="muted small"></span>
+      </div>
+      <canvas id="hexline" hidden aria-label="Active days in the hexagon per period, against the chosen comparison"></canvas>
     </div>
   </div>
 
@@ -86,12 +98,17 @@
     </section>
 
     <section>
-      <h2>4 · Compare a part of it <span class="info" data-tip="Draw a smaller shape inside your area, around one place. The tool compares it with the rest of the area, cut into patches of the same size, and says whether the place is hot all the time, in season, or once.">i</span></h2>
+      <h2>4 · Look closer at one place <span class="info" data-tip="Click a place inside your area. A hexagon is put around it and the whole area is cut into hexagons of the same size. The tool then answers three questions: is this one busier than the rest of the area, busier than the ground right around it, and how does it follow the seasons?">i</span></h2>
       <div class="row">
-        <button id="draw-sub" aria-pressed="false" disabled>Draw a sub-area</button>
-        <button id="clear-sub" hidden>Remove</button>
+        <button id="pick-hex" aria-pressed="false" disabled>Pick a place</button>
+        <button id="clear-hex" hidden>Remove</button>
       </div>
-      <p id="sub-hint" class="small muted gap-top">Load detections first, then draw around one place inside the area.</p>
+      <div id="hex-size" class="row gap-top" hidden>
+        <span class="muted small">Size</span>
+        <input type="range" id="hex-km" min="0" max="100" step="1" class="grow" aria-label="Size of the hexagon">
+        <span id="hex-km-text" class="small"></span>
+      </div>
+      <p id="sub-hint" class="small muted gap-top">Load detections first, then click a place on the map.</p>
       <div id="sub-result" class="small" hidden></div>
     </section>
 

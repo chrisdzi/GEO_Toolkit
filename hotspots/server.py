@@ -8,7 +8,7 @@
   POST /api/points    {geometry, start, end, satellites} -> the area's detections (binary)
   GET  /api/last24    the whole world's detections of the last 24 hours (binary)
   POST /api/cloud     {geometry, start, end} -> share of the area under cloud at pass times, per day
-  POST /api/compare   {geometry, sub, start, end, satellites} -> the sub-area against its surroundings
+  POST /api/compare   {geometry, hex: {lat, lon, km}, start, end, satellites} -> one hexagon against the rest
   GET  /api/areas     saved areas;  POST /api/areas {name, points};  POST /api/areas/delete {name}
 
 It listens on 127.0.0.1 only. Requests whose Host is not this server, and POSTs that come
@@ -170,10 +170,18 @@ def cloud(body: dict) -> dict:
 def compare(body: dict) -> dict:
     area, start, end = _request(body)
     sats = [s for s in SAT_ORDER if s in set(body.get("satellites") or [])]
+    h = body.get("hex")
     try:
-        sub = Area.from_geojson(body.get("sub"))
+        hexagon = (float(h["lat"]), float(h["lon"]), float(h["km"]))
+    except (TypeError, KeyError, ValueError):
+        raise BadRequest("hex must be {lat, lon, km}") from None
+    if not all(np.isfinite(hexagon)):
+        raise BadRequest("hex must be {lat, lon, km}")
+    try:
         df = store.example(area, start, end, satellites=sats, min_conf="n") if body.get("example") is True else None
-        return analysis.compare(area, sub, start, end, satellites=sats, df=df)
+        held = cloud_source.daily(area, start, end, download=False)      # only what is already on disk
+        return analysis.compare(area, hexagon, start, end, satellites=sats, df=df,
+                                cloud=held if len(held) and held["cells"].iloc[0] else None)
     except AreaError as e:
         raise BadRequest(str(e)) from None
 

@@ -13,7 +13,8 @@ account is needed to start.
 > **Status: version 0.1, plus the first parts of 0.2.** The map, area drawing and saved
 > areas, downloading (history and the newest days), the day view, tooltips, the chart,
 > the last-24-hours world view and the daily photo from space work. New: a cloud strip
-> above the chart, and comparing a part of the area with its surroundings.
+> above the chart, and a closer look at one place: a hexagon compared with the whole
+> area, with the ground right around it, and with its own season.
 > See [What is planned](#what-is-planned).
 
 ## Start

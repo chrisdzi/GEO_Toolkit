@@ -2,6 +2,26 @@
 
 Newest first. What changed and why, in plain words.
 
+## 2026-12-04 — look closer at one place: a hexagon against the rest
+
+Asked for by the user. Replaces the drawn sub-area of the entry below.
+- **Pick a place** on the map; a hexagon is put around it and a slider sets its size.
+  The area is cut into hexagons of the same size (equal-area grid laid out from the
+  chosen point), which gives a fair set of places to compare with.
+- Three separate readings, each with its numbers: against the whole area; against its
+  **immediate surroundings** (the 18 hexagons around it, dashed on the map), which tells
+  one hot place from a region that burns as a whole; and against its **own season**
+  (share of activity in the best three months, how many years it repeated, whether the
+  area peaks at the same time, months unusually busy for the time of year).
+- **Season and cloud are handled separately**: the season comes from the detections; if
+  cloud is loaded, busy and quiet months are compared again per clear pass, and the
+  result says whether the quiet months are quiet or may only be hidden.
+- A second chart under the main one shows the hexagon's active days per month against
+  whichever comparison is chosen (line, band, bright bars where it stands out).
+- NASA's own "static land source" flag is reported when it marks many of the detections.
+- `hotspots/analysis.py` rewritten; `POST /api/compare` now takes `hex: {lat, lon, km}`.
+  The yellow sub-area line on the main chart is gone. Tests: 13 in `tests/test_v2.py`.
+
 ## 2026-12-04 — cloud strip and sub-area comparison (first parts of V2)
 
 - **Cloud when the satellites passed** (tick box under "Also show"): a strip above the

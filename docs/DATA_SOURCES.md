@@ -114,27 +114,52 @@ night pass.
 - Only the sample points' coordinates and the dates are sent to Open-Meteo, and only
   when the box is ticked.
 
-## Compare a part of the area
+## Look closer at one place
 
-After loading detections, press **Draw a sub-area** and draw around one place inside
-your area. The tool cuts the rest of the area into square patches of the same size and
-compares, week by week (ranges up to 180 days) or month by month:
+After loading detections, press **Pick a place** and click inside your area. A hexagon
+is put around the point; the **Size** slider makes it larger or smaller (about 2 to 120
+km across). The whole area is cut into hexagons of exactly that size, on an equal-area
+grid laid out from your point, and the chosen one is compared in three separate ways.
+A second chart appears under the main one: the hexagon's active days per month (per
+week for ranges up to 180 days). Click a reading in the side panel, or use the
+"compared with" menu, to change what the chart compares against.
 
-- The measure is *active days*: days with at least one nominal- or high-confidence VIIRS
-  detection. One big fire filling many pixels counts once per day.
-- A period "stands out" when the sub-area is far above the typical patch. The bar is set
-  from the patches themselves so that a place burning just like its surroundings stands
-  out in some period only about 1 time in 20, however long the range.
-- The reading: **always hot** (stands out in 60% of periods or more: flares, steel works,
-  volcanoes), **seasonal** (the same months in two or more years), **a one-off event**
-  (one short run), **like its surroundings**, or no clear pattern. Ranges under six
-  periods only get a rank.
-- On the chart the sub-area is the yellow line; yellow marks along the top are the
-  periods it stood out.
+The measure everywhere is *active days*: days with at least one nominal- or
+high-confidence detection. One big fire filling many pixels counts once per day.
+
+1. **Against the whole area.** The line is the typical hexagon, the band reaches up to
+   the busiest 5%. Reading: always hot (flares, steel works, volcanoes), seasonal, a
+   one-off event, like the rest, or no clear pattern.
+2. **Against its immediate surroundings**: the 18 hexagons in the two rings around it,
+   dashed on the map. This is the comparison that separates a single hot place from a
+   region that burns as a whole: a field in farmland that burns every spring looks like
+   its neighbours, a factory or a strike site does not. It also says whether the gap is
+   there all year or only in one season.
+3. **Against its own season** (needs two years or more). How much of its activity falls
+   in its best three months in a row (25% would be no season at all), in how many years
+   that held, whether the area as a whole peaks at the same time, and which months were
+   unusually busy compared with the same month in other years.
+
+Comparisons 1 and 2 are made within the same month, so both sides share that month's
+season and that month's cloud, and neither can cause the difference. A month "stands
+out" when the hexagon is far above the others; the bar is set from the hexagons
+themselves so that one burning just like the rest stands out in some month only about
+1 time in 20, however long the range.
+
+**Season and cloud are kept apart.** Winter is often both cloudy and free of fires, so
+the two go together without being the same thing. The season is measured from the
+detections alone. If the cloud strip is switched on, the tool then asks a separate
+question: per *clear* satellite pass, are the busy months still busier than the quiet
+ones? If yes, the season is real. If the difference mostly disappears, the quiet months
+may only be hidden, and the result says so.
+
+Where NASA's own screening marks many of the hexagon's detections as a static land
+source (final data only), that is reported too.
 
 It is a description with its numbers shown, not a statistical test. Known weakness:
-there is no land mask, so patches over sea or bare ground are always quiet and make a
-sub-area on burnable land look busier than it is. Nothing is downloaded for this.
+there is no land mask, so hexagons over sea or bare ground are always quiet and make a
+hexagon on burnable land look busier against the whole area than it is; the comparison
+with the immediate surroundings suffers less. Nothing is downloaded for any of this.
 
 ## Saved areas
 

@@ -58,8 +58,9 @@ const S = {
   area: null,            // [[lat, lng], ...] of the drawn polygon
   areaName: null,        // set when the area on the map is a saved one
   example: false,        // the built-in example is showing: read from the package, no download
-  sub: null,             // [[lat, lng], ...] of the sub-area inside the area
-  subResult: null,       // the reply of /api/compare for it
+  hex: null,             // {lat, lon, km}: the place looked at closely (km = centre to corner)
+  hexResult: null,       // the reply of /api/compare for it
+  hexRef: "whole",       // what the hexagon's chart compares with: whole | near | usual
   cloud: false,          // show the cloud strip
   cloudData: null,       // {key, t0, days, day: [...], night: [...], cells}
   saved: [],             // [{name, points}] from the server
@@ -74,7 +75,7 @@ const sat = (id) => S.meta.satellites.find((s) => s.id === id);
 
 function save() {
   try {
-    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, sub: S.sub, cloud: S.cloud, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, base: S.base, liveOn: S.liveOn, photo: S.photo, photoOpacity: S.photoOpacity }));
+    localStorage.setItem("hotspots-state", JSON.stringify({ area: S.area, areaName: S.areaName, hex: S.hex, hexRef: S.hexRef, cloud: S.cloud, example: S.example, start: S.start, end: S.end, sats: [...S.sats], trail: S.trail, base: S.base, liveOn: S.liveOn, photo: S.photo, photoOpacity: S.photoOpacity }));
   } catch (e) { /* no storage */ }
 }
 function restore() {
@@ -83,7 +84,8 @@ function restore() {
     if (!o) return;
     if (Array.isArray(o.area) && o.area.length >= 3) { S.area = o.area; S.areaName = typeof o.areaName === "string" ? o.areaName : null; }
     S.liveOn = o.liveOn === true; S.photo = o.photo === true; S.cloud = o.cloud === true;
-    if (S.area && Array.isArray(o.sub) && o.sub.length >= 3) S.sub = o.sub;
+    if (S.area && o.hex && [o.hex.lat, o.hex.lon, o.hex.km].every(Number.isFinite)) S.hex = o.hex;
+    if (["whole", "near", "usual"].includes(o.hexRef)) S.hexRef = o.hexRef;
     S.example = o.example === true && !!S.area && !!S.meta.example;
     if (Array.isArray(o.sats)) S.sats = new Set(o.sats.filter((s) => sat(s)));
     if (o.start && o.end && o.start <= o.end) { S.start = o.start; S.end = Math.min(o.end, toNum(S.meta.today)); }
@@ -181,79 +183,201 @@ function setArea(pts, name = null) {
   S.areaName = name;
   S.example = false;
   S.data = null;
-  S.sub = null; S.subResult = null; S.cloudData = null;
+  S.hex = null; S.hexResult = null; S.cloudData = null;
   $("#plan").hidden = true;
   showArea();
-  showSub();
+  showHex();
   save();
   drawAll();
   setStatus(pts ? "Pick dates, then press Show detections" : "Draw an area to begin");
 }
 
-const draw = { active: false, target: "area", pts: [], line: null, guide: null };
-function setDrawing(on, target = "area") {                 // target: "area" or "sub" (the sub-area)
+const draw = { active: false, pts: [], line: null, guide: null };
+function setDrawing(on) {
   draw.active = on;
-  draw.target = target;
   draw.pts = [];
   draw.line.setLatLngs([]); draw.guide.setLatLngs([]);
-  const colour = on && target === "sub" ? css("--sub") : "#ffffff";
-  draw.line.setStyle({ color: colour }); draw.guide.setStyle({ color: colour });
-  if (on) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
+  if (on) { setPicking(false); map.doubleClickZoom.disable(); } else map.doubleClickZoom.enable();
   map.getContainer().style.cursor = on ? "crosshair" : "";
-  const busy = "Drawing: double-click to finish";
-  $("#draw").textContent = on && target === "area" ? busy : S.area ? "Redraw" : "Draw area";
-  $("#draw").setAttribute("aria-pressed", String(on && target === "area"));
-  $("#draw-sub").textContent = on && target === "sub" ? busy : S.sub ? "Redraw sub-area" : "Draw a sub-area";
-  $("#draw-sub").setAttribute("aria-pressed", String(on && target === "sub"));
+  $("#draw").textContent = on ? "Drawing: double-click to finish" : S.area ? "Redraw" : "Draw area";
+  $("#draw").setAttribute("aria-pressed", String(on));
   if (on) setStatus("Click to add corners. Double-click, or click the first corner, to finish. Esc cancels.");
 }
 function finishDrawing() {
-  const pts = draw.pts.map((p) => [+p.lat.toFixed(5), +p.lng.toFixed(5)]), target = draw.target;
+  const pts = draw.pts.map((p) => [+p.lat.toFixed(5), +p.lng.toFixed(5)]);
   setDrawing(false);
   if (pts.length < 3) return setStatus("An area needs at least three corners");
   if (pts.some((p) => p[1] < -180 || p[1] > 180)) return setStatus("Draw the area on one side of the date line (180°)", "error");
-  if (target === "sub") setSub(pts); else setArea(pts);
+  setArea(pts);
 }
 
-// ---------- the sub-area ----------
-let subLayer = null;
-const ring = (pts) => ({ type: "Polygon", coordinates: [[...pts, pts[0]].map(([lat, lng]) => [lng, lat])] });
-function showSub() {
-  if (subLayer) { map.removeLayer(subLayer); subLayer = null; }
-  if (S.sub) subLayer = L.polygon(S.sub, { color: css("--sub"), weight: 1.8, dashArray: "5 4", fillOpacity: 0, interactive: false }).addTo(map);
+// ---------- one place looked at closely: a hexagon ----------
+/* The hexagon is drawn here the way analysis.py lays out its grid (sinusoidal projection
+   centred on the chosen point), so the outline on the map is the cell that is counted. */
+const KM_DEG = 111.195, HEX_MIN = 1, HEX_MAX = 60;
+let hexLayer = null, nearLayer = null, picking = false;
+function hexOutline(h) {
+  const out = [];
+  for (let k = 0; k < 6; k++) {
+    const a = (30 + 60 * k) * Math.PI / 180, lat = h.lat + h.km * Math.sin(a) / KM_DEG;
+    out.push([lat, h.lon + h.km * Math.cos(a) / (KM_DEG * Math.cos(lat * Math.PI / 180))]);
+  }
+  return out;
+}
+const sliderToKm = (v) => { const km = HEX_MIN * (HEX_MAX / HEX_MIN) ** (v / 100); return km < 10 ? Math.round(km * 10) / 10 : Math.round(km); };
+const kmToSlider = (km) => Math.round(100 * Math.log(km / HEX_MIN) / Math.log(HEX_MAX / HEX_MIN));
+const hexKm2 = (km) => 1.5 * Math.sqrt(3) * km * km;
+const hexSize = (km) => `${+(2 * km).toFixed(1)} km across · ${num(hexKm2(km))} km²`;
+function setPicking(on) {
+  picking = on;
+  if (on && draw.active) setDrawing(false);
+  map.getContainer().style.cursor = on ? "crosshair" : "";
+  $("#pick-hex").setAttribute("aria-pressed", String(on));
+  $("#pick-hex").textContent = on ? "Click a place on the map" : S.hex ? "Move it" : "Pick a place";
+  if (on) setStatus("Click a place inside the area. Esc cancels.");
+}
+const READINGS = [["whole", "whole", "Against the whole area"], ["around", "near", "Against its immediate surroundings"], ["season", "usual", "Against its own season"]];
+function showHex() {
+  for (const l of [hexLayer, nearLayer]) if (l) map.removeLayer(l);
+  hexLayer = nearLayer = null;
+  const r = S.hex ? S.hexResult : null;
+  if (S.hex) {
+    if (r && r.near && r.near.length) nearLayer = L.polygon(r.near.map((p) => [p]), { color: css("--sub"), weight: 1.2, opacity: 0.8, dashArray: "3 4", fillOpacity: 0, interactive: false }).addTo(map);
+    hexLayer = L.polygon(hexOutline(S.hex), { color: css("--sub"), weight: 2.2, fillOpacity: 0, interactive: false }).addTo(map);
+  }
   const ready = !!(S.data && S.data.days);
-  $("#draw-sub").disabled = !ready && !S.sub;
-  if (!draw.active) $("#draw-sub").textContent = S.sub ? "Redraw sub-area" : "Draw a sub-area";
-  $("#clear-sub").hidden = !S.sub;
-  $("#sub-hint").hidden = ready || !!S.sub;
-  const box = $("#sub-result"), r = S.subResult;
+  $("#pick-hex").disabled = !ready && !S.hex;
+  if (!picking) $("#pick-hex").textContent = S.hex ? "Move it" : "Pick a place";
+  $("#clear-hex").hidden = !S.hex;
+  $("#hex-size").hidden = !S.hex;
+  if (S.hex) { $("#hex-km").value = String(kmToSlider(S.hex.km)); $("#hex-km-text").textContent = hexSize(S.hex.km); }
+  $("#sub-hint").hidden = ready || !!S.hex;
+  const box = $("#sub-result");
   box.hidden = !r;
   if (!r) return;
-  if (r.error) return box.replaceChildren(el("b", { text: "Could not compare" }), el("p", { text: r.error }));
-  box.replaceChildren(el("b", { text: r.headline }), el("p", { text: r.detail }),
-    el("p", { class: "muted", text: `${num(r.sub_km2)} km² against ${num(r.patches)} patches of about ${r.patch_km} km across. ${r.caveats.join(" ")}` }),
-    r.periods && r.periods.length ? el("p", { class: "muted", text: `On the chart: the yellow line is the sub-area; yellow marks on top are the ${r.period}s it stood out.` }) : null);
+  if (r.error) return box.replaceChildren(el("p", {}, el("b", { text: "Could not compare" }), r.error));
+  const blocks = READINGS.filter(([key]) => r[key]).map(([key, ref, title]) => {
+    const b = el("div", { class: "reading" + (S.hexRef === ref ? " on" : ""), "data-tip": "Click to show this comparison on the chart" },
+      el("div", { class: "kicker", text: title }), el("b", { text: r[key].headline }), el("p", { text: r[key].detail }));
+    b.addEventListener("click", () => setHexRef(ref));
+    return b;
+  });
+  box.replaceChildren(...blocks, ...(r.nasa_note ? [el("p", { text: r.nasa_note })] : []),
+    el("p", { class: "muted", text: `The area is cut into ${num(r.patches + 1)} hexagons of ${hexSize(r.hex.km)}; the dashed ones on the map are its immediate surroundings. ${r.caveats.join(" ")}` }));
 }
-function setSub(pts) {
-  S.sub = pts;
-  S.subResult = null;
+function setHexRef(ref) {
+  S.hexRef = ref;
+  $("#hex-ref").value = ref;
   save();
-  showSub();
-  drawAll();
-  if (pts) runCompare();
+  showHex();
+  drawHex();
 }
-let compareTurn = 0;
-async function runCompare() {
-  if (!S.sub || !S.area || !S.data) return;
-  const turn = ++compareTurn;
-  $("#sub-result").hidden = false;
-  $("#sub-result").replaceChildren(el("p", { text: "Comparing with the surroundings" }));
-  let r;
-  try { r = await (await api("/api/compare", { ...request(), sub: ring(S.sub) })).json(); } catch (e) { r = { error: e.message }; }
-  if (turn !== compareTurn) return;
-  S.subResult = r;
-  showSub();
+function setHex(h) {
+  S.hex = h;
+  S.hexResult = null;
+  save();
+  showHex();
   drawAll();
+  if (h) runCompare();
+}
+function defaultKm() {                                      // a size that cuts the area into about 2,000 hexagons
+  const km = Math.sqrt(areaKm2(S.area) / 5200);
+  return sliderToKm(kmToSlider(Math.max(HEX_MIN, Math.min(30, km))));
+}
+let compareTurn = 0, compareTimer = null;
+async function runCompare() {
+  if (!S.hex || !S.area || !S.data) return;
+  const turn = ++compareTurn;
+  if (!S.hexResult) { $("#sub-result").hidden = false; $("#sub-result").replaceChildren(el("p", { text: "Comparing with the other hexagons" })); }
+  let r;
+  try { r = await (await api("/api/compare", { ...request(), hex: S.hex })).json(); } catch (e) { r = { error: e.message }; }
+  if (turn !== compareTurn) return;
+  S.hexResult = r;
+  showHex();
+  drawAll();
+}
+
+// the hexagon's own chart: active days per period against the chosen comparison
+const HEX_KEYS = {
+  whole: "line: the typical hexagon in the area · band: up to the busiest 5% · bright bars stand out",
+  near: "line: average of the hexagons around it · bright bars stand out",
+  usual: "line: the same month in other years · band: up to their highest · bright bars are unusual",
+};
+function hexOpts() {
+  const r = S.hex ? S.hexResult : null, d = S.data;
+  if (!r || !r.periods || !r.periods.length || !d || !d.days || r.days !== d.days) return null;
+  const ref = S.hexRef;
+  const rows = r.periods.map((p, j) => {
+    const a = Math.max(0, toNum(p.start) - d.t0), b = j + 1 < r.periods.length ? toNum(r.periods[j + 1].start) - d.t0 : d.days;
+    const line = ref === "whole" ? p.median : ref === "near" ? p.near : p.usual;
+    const top = ref === "whole" ? p.p95 : ref === "usual" ? p.usual_hi : null;
+    const flag = ref === "whole" ? p.stands_out : ref === "near" ? p.stands_near : p.unusual;
+    return { ...p, a, b, line, top, flag };
+  });
+  return { r, rows, ref, days: d.days, t0: d.t0 };
+}
+function drawHex() {
+  const c = $("#hexline"), o = hexOpts();
+  $("#hexbar").hidden = c.hidden = !o;
+  if (!o) { c._rows = null; return; }
+  $("#hex-title").textContent = `This hexagon: active days per ${o.r.period}`;
+  $("#hex-ref").value = o.ref;
+  const missing = o.rows.every((p) => p.line == null);
+  $("#hex-key").textContent = missing ? (o.ref === "usual" ? "needs two more years of the same month" : "not available here") : HEX_KEYS[o.ref];
+  const [g, W, H] = sizeCanvas(c);
+  g.clearRect(0, 0, W, H);
+  const padL = 40, padR = 6, padT = 5, padB = 3, pw = W - padL - padR, ph = H - padT - padB;
+  const x = (day) => padL + day / o.days * pw, max = Math.max(1, ...o.rows.map((p) => Math.max(p.sub, p.line || 0, p.top || 0)));
+  const y = (v) => padT + ph * (1 - v / max);
+  c._rows = { rows: o.rows, padL, pw, days: o.days };
+  g.font = "11px system-ui, sans-serif"; g.textBaseline = "middle"; g.textAlign = "right";
+  g.strokeStyle = css("--grid"); g.lineWidth = 1; g.fillStyle = css("--muted");
+  g.beginPath(); g.moveTo(padL, y(max) + 0.5); g.lineTo(W - padR, y(max) + 0.5); g.stroke();
+  g.fillText(num(max), padL - 6, y(max) + 3);
+  g.fillStyle = "rgba(240,239,236,0.15)";                    // band: from the line up to the top
+  for (const p of o.rows) if (p.top != null && p.line != null) g.fillRect(x(p.a), y(p.top), x(p.b) - x(p.a), Math.max(1, y(p.line) - y(p.top)));
+  for (const p of o.rows) {
+    if (!p.sub) continue;
+    const w = x(p.b) - x(p.a), gap = w >= 4 ? 1 : 0;
+    g.globalAlpha = p.flag ? 1 : 0.45;
+    g.fillStyle = css("--sub");
+    g.fillRect(x(p.a), y(p.sub), Math.max(1, w - gap), Math.max(1, y(0) - y(p.sub)));
+  }
+  g.globalAlpha = 1;
+  g.strokeStyle = "#f0efec"; g.lineWidth = 1.4;
+  g.beginPath();
+  let pen = false;
+  for (const p of o.rows) {
+    if (p.line == null) { pen = false; continue; }
+    if (pen) g.lineTo(x(p.a), y(p.line)); else g.moveTo(x(p.a), y(p.line));
+    g.lineTo(x(p.b), y(p.line));
+    pen = true;
+  }
+  g.stroke();
+  g.lineWidth = 1;
+  g.strokeStyle = css("--axis");
+  g.beginPath(); g.moveTo(padL, y(0) + 0.5); g.lineTo(W - padR, y(0) + 0.5); g.stroke();
+  const [, hi] = windowFrames();
+  g.fillStyle = "#f0efec"; g.fillRect(x(hi + 1) - 1, padT, 1.5, ph);
+}
+function hexRowAt(e) {
+  const c = $("#hexline"), k = c._rows;
+  if (!k) return null;
+  const day = (e.clientX - c.getBoundingClientRect().left - k.padL) / k.pw * k.days;
+  return k.rows.find((p) => day >= p.a && day < p.b) || null;
+}
+function hexTip(p, e) {
+  const d = S.data, r = S.hexResult, one = (v) => (v == null ? "–" : (+v.toFixed(1)).toLocaleString("en-US"));
+  const row = (label, value, on) => `<div class="trow${on ? "" : " part"}"><span>${label}</span><span>${value}</span></div>`;
+  let html = `<b>${nice(d.t0 + p.a)} – ${nice(d.t0 + p.b - 1)}</b>`;
+  html += `<div class="trow"><span class="swatch" style="background:${css("--sub")}"></span><span>This hexagon, active days</span><span>${p.sub}</span></div>`;
+  html += row(`Typical hexagon in the area (busiest 5%: ${one(p.p95)})`, one(p.median), S.hexRef === "whole");
+  if (p.near != null) html += row(`Average of the ${r.near_hexagons} around it`, one(p.near), S.hexRef === "near");
+  if (p.usual != null) html += row(`Same month, other years (highest: ${one(p.usual_hi)})`, one(p.usual), S.hexRef === "usual");
+  const words = [p.stands_out && "stands out in the area", p.stands_near && "stands out from its surroundings", p.unusual && "unusual for the time of year"].filter(Boolean);
+  if (words.length) html += `<div class="trow"><span>${words.join(" · ")}</span><span></span></div>`;
+  if (p.cloud != null) html += `<span class="dim">Cloud over the area at pass times: ${pct(p.cloud)}</span>`;
+  showTip(html, e.clientX, e.clientY);
 }
 
 // ---------- cloud ----------
@@ -269,6 +393,7 @@ async function loadCloud() {
     if (turn !== cloudTurn) return;
     S.cloudData = { ...r, key, t0: toNum(r.start) };
     note.textContent = `Estimated at ${r.cells} point${r.cells === 1 ? "" : "s"} in the area from a weather model (Open-Meteo). Bright = cloudy.`;
+    runCompare();                                           // the season reading can now say whether cloud explains it
   } catch (e) {
     if (turn !== cloudTurn) return;
     S.cloudData = null;
@@ -302,6 +427,10 @@ function wireDrawing() {
   draw.line = L.polyline([], { color: "#ffffff", weight: 1.6, interactive: false }).addTo(map);
   draw.guide = L.polyline([], { color: "#ffffff", weight: 1, opacity: 0.6, dashArray: "4 4", interactive: false }).addTo(map);
   map.on("click", (e) => {
+    if (picking) {
+      setPicking(false);
+      return setHex({ lat: +e.latlng.lat.toFixed(5), lon: +e.latlng.lng.toFixed(5), km: S.hex ? S.hex.km : defaultKm() });
+    }
     if (!draw.active) return;
     const cp = e.containerPoint;
     if (draw.pts.length >= 3 && map.latLngToContainerPoint(draw.pts[0]).distanceTo(cp) < 10) return finishDrawing();
@@ -317,10 +446,25 @@ function wireDrawing() {
     if (draw.pts.length >= 2) guide.push(draw.pts[0]);
     draw.guide.setLatLngs(guide);
   });
-  $("#draw").addEventListener("click", () => setDrawing(!(draw.active && draw.target === "area"), "area"));
+  $("#draw").addEventListener("click", () => setDrawing(!draw.active));
   $("#clear-area").addEventListener("click", () => { setDrawing(false); setArea(null); });
-  $("#draw-sub").addEventListener("click", () => setDrawing(!(draw.active && draw.target === "sub"), "sub"));
-  $("#clear-sub").addEventListener("click", () => { setDrawing(false); setSub(null); });
+  $("#pick-hex").addEventListener("click", () => setPicking(!picking));
+  $("#clear-hex").addEventListener("click", () => { setPicking(false); setHex(null); });
+  $("#hex-km").addEventListener("input", (e) => {           // the outline follows the slider; the comparison follows shortly after
+    if (!S.hex) return;
+    S.hex = { ...S.hex, km: sliderToKm(+e.target.value) };
+    $("#hex-km-text").textContent = hexSize(S.hex.km);
+    if (hexLayer) hexLayer.setLatLngs(hexOutline(S.hex));
+    if (nearLayer) { map.removeLayer(nearLayer); nearLayer = null; }
+    save();
+    clearTimeout(compareTimer);
+    compareTimer = setTimeout(runCompare, 350);
+  });
+  $("#hex-ref").addEventListener("change", (e) => setHexRef(e.target.value));
+  const hl = $("#hexline");
+  hl.addEventListener("mousemove", (e) => { const p = hexRowAt(e); if (p) hexTip(p, e); else hideTip(); });
+  hl.addEventListener("mouseleave", hideTip);
+  hl.addEventListener("click", (e) => { const p = hexRowAt(e); if (p) { play(false); seek(p.a); } });
   $("#save-area").addEventListener("click", saveArea);
   $("#area-name").addEventListener("keydown", (e) => { if (e.key === "Enter") saveArea(); });
   $("#delete-saved").addEventListener("click", deleteSaved);
@@ -411,9 +555,9 @@ async function loadPoints() {
     const d = unpack(await res.arrayBuffer());
     S.data = d;
     S.frame = keepDay != null && keepDay >= d.t0 && keepDay < d.t0 + d.days ? keepDay - d.t0 : busiestRecent(d);
-    S.subResult = null;
+    S.hexResult = null;
     describe();
-    showSub();
+    showHex();
     drawAll();
     loadCloud();
     runCompare();
@@ -554,6 +698,7 @@ function play(on) {
 function drawAll() {
   drawMap();
   drawTimeline();
+  drawHex();
   syncPhoto();
   const d = S.data, ok = d && d.days;
   $("#day").disabled = !ok;
@@ -716,19 +861,6 @@ function drawBars(canvas, o) {
       y -= h;
     }
   }
-  if (o.sub) {                                              // the sub-area: a line over the bars, marks where it stood out
-    g.strokeStyle = css("--sub"); g.lineWidth = 1.5;
-    g.beginPath();
-    for (let i = 0; i < n; i++) {
-      const y = padT + ph * (1 - Math.min(1, o.sub[i] / max));
-      if (i === 0) g.moveTo(padL, y); else g.lineTo(padL + i * bw, y);
-      g.lineTo(padL + (i + 1) * bw, y);
-    }
-    g.stroke();
-    g.fillStyle = css("--sub");
-    for (const [a, b] of o.stood || []) g.fillRect(padL + a * bw, padT, Math.max(2, (b - a + 1) * bw), 3);
-    g.lineWidth = 1;
-  }
   g.save();                                                 // a satellite starting or ending changes the counts
   g.setLineDash([3, 3]); g.strokeStyle = css("--mark"); g.fillStyle = css("--mark"); g.font = "10.5px system-ui, sans-serif";
   g.textBaseline = "top";
@@ -777,7 +909,6 @@ function barTip(o, i, e) {
     if (flying < o.members[gp].length) html += `<div class="trow part dim"><span>${flying} of the ${o.members[gp].length} ticked satellites flying</span><span></span></div>`;
   }
   if (o.sats.length > 1) html += `<div class="trow"><span></span><span>All</span><span>${total.toLocaleString("en-US")}</span></div>`;
-  if (o.sub) html += `<div class="trow"><span class="swatch" style="background:${css("--sub")}"></span><span>Sub-area</span><span>${o.sub[i].toLocaleString("en-US")}</span></div>`;
   if (o.cloud) html += `<div class="trow"><span>Cloud over the area: ${pct(o.cloud[i].day)} at the day pass, ${pct(o.cloud[i].night)} at night</span><span></span></div>`;
   html += (o.nodata || []).some(([a, b]) => i >= a && i <= b)
     ? `<span class="dim">Nothing downloaded for these days: no data, not zero</span>`
@@ -796,19 +927,8 @@ function timelineOpts() {
     }
   }
   marks.sort((a, b) => a.day - b.day);
-  let sub = null, stood = null;
-  const r = S.sub ? S.subResult : null;
-  if (r && r.daily && r.daily.length === d.days) {
-    sub = new Array(d.bins).fill(0);
-    r.daily.forEach((v, i) => { sub[Math.floor(i / d.bin)] += v; });
-    stood = (r.periods || []).map((p, j) => {
-      if (!p.stands_out) return null;
-      const a = toNum(p.start) - d.t0, b = j + 1 < r.periods.length ? toNum(r.periods[j + 1].start) - d.t0 - 1 : d.days - 1;
-      return [Math.floor(Math.max(0, a) / d.bin), Math.floor(b / d.bin)];
-    }).filter(Boolean);
-  }
   return { series: d.grouped, raw: d.binned, sats: d.groups, members, color, marks, t0: d.t0, step: d.bin, last, nodata,
-    cloud: cloudBins(d), sub, stood,
+    cloud: cloudBins(d),
     cursor: [Math.floor(lo / d.bin), Math.floor(hi / d.bin)] };
 }
 function drawTimeline() {
@@ -954,6 +1074,7 @@ function wire() {
   $("#trail").addEventListener("change", (e) => { S.trail = +e.target.value; save(); drawAll(); });
   $("#speed").addEventListener("change", (e) => { S.speed = +e.target.value; if (S.playing) play(true); });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && picking) return setPicking(false);
     if (e.key === "Escape" && draw.active) return setDrawing(false);
     if (e.key === "Enter" && draw.active) return finishDrawing();
     if ($("#tab-map").hidden || e.target.matches('input, select, a')) return;
@@ -1067,7 +1188,7 @@ async function start() {
   wireDrawing();
   wire();
   showArea();
-  showSub();
+  showHex();
   if (S.area) setStatus("Pick dates, then press Show detections");
   if (S.example) { $("#area-info").textContent = S.meta.example.note; loadPoints(); }
   requestAnimationFrame(() => { map.invalidateSize(); fitFirst(); drawAll(); });

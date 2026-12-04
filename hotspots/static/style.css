@@ -56,9 +56,22 @@ input.bad { border-color: var(--bad) !important; }
 .gap-top { margin-top: 8px; }
 #sub-hint { margin-bottom: 0; }
 #sub-result { margin-top: 10px; padding: 9px 10px; background: var(--raised); border-radius: 6px; border-left: 3px solid var(--sub); }
-#sub-result b { display: block; font-size: 13px; margin-bottom: 4px; }
+#sub-result { padding: 4px 10px 9px; }
+#sub-result .reading { padding: 7px 0 8px; border-bottom: 1px solid var(--border); cursor: pointer; }
+#sub-result .reading:hover .kicker, #sub-result .reading.on .kicker { color: var(--sub); }
+#sub-result .kicker { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+#sub-result b { display: block; font-size: 13px; margin: 2px 0 3px; }
 #sub-result p { margin: 4px 0 0; color: var(--ink-2); }
 #sub-result p.muted { color: var(--muted); }
+#hex-km { min-width: 0; accent-color: var(--sub); }
+#hex-size { flex-wrap: wrap; }
+#hex-km-text { flex-basis: 100%; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+#hexbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-top: 2px; }
+#hexbar[hidden] { display: none; }
+#hexbar label { color: var(--muted); display: flex; align-items: center; gap: 5px; }
+#hexbar .hexsw { background: var(--sub); }
+#hexline { flex: none; width: 100%; height: 64px; cursor: col-resize; }
+#hexline[hidden] { display: none; }
 #cloud-now { white-space: nowrap; }
 #example-row { margin: 6px 0 0; color: var(--muted); }
 #side input[type="text"], #saved { flex: 1; }
